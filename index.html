@@ -1,0 +1,3003 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Game Tu Tiên 3D - Đồng Cỏ & Độ Kiếp</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #7bb5d8;
+            font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #scene-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            touch-action: none;
+            cursor: grab;
+        }
+
+        #scene-container:active {
+            cursor: grabbing;
+        }
+
+        @keyframes floatDamage {
+            0% {
+                opacity: 1;
+                transform: translate(-50%, 0) scale(0.92);
+            }
+            25% {
+                opacity: 1;
+                transform: translate(-50%, -14px) scale(1.12);
+            }
+            100% {
+                opacity: 0;
+                transform: translate(-50%, -48px) scale(0.96);
+            }
+        }
+
+        .damage-popup {
+            position: fixed;
+            z-index: 30;
+            pointer-events: none;
+            font-weight: 800;
+            text-shadow: 0 2px 6px rgba(15, 23, 42, 0.92);
+            animation: floatDamage 0.88s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+            white-space: nowrap;
+        }
+
+        @keyframes toastFade {
+            0% {
+                opacity: 0;
+                transform: translate(-50%, -8px);
+            }
+            14% {
+                opacity: 1;
+                transform: translate(-50%, 0);
+            }
+            86% {
+                opacity: 1;
+                transform: translate(-50%, 0);
+            }
+            100% {
+                opacity: 0;
+                transform: translate(-50%, -6px);
+            }
+        }
+
+        .toast-banner {
+            animation: toastFade 2.25s ease forwards;
+        }
+    </style>
+    <script
+        src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+        onerror="(function(){var s=document.createElement('script');s.src='https://unpkg.com/three@0.128.0/build/three.min.js';document.head.appendChild(s);})()"
+    ></script>
+</head>
+<body>
+    <!-- Vùng dựng cảnh 3D đồng cỏ toàn màn hình -->
+    <div id="scene-container"></div>
+
+    <!-- Lớp hiển thị thanh máu sinh vật/boss và sát thương nổi -->
+    <div id="combat-overlay" class="fixed inset-0 z-20 pointer-events-none overflow-hidden"></div>
+
+    <!-- Thông báo nổi ngắn gọn khi đột phá, độ kiếp, dùng đan, đổi pháp bảo hoặc nhặt bảo vật -->
+    <div id="toast-container" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none"></div>
+
+    <!-- Màn hình cảnh báo dự phòng khi thiếu WebGL hoặc không tải được Three.js -->
+    <div id="error-banner" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-sky-100/95 p-4">
+        <div class="max-w-md w-full rounded-2xl bg-white border border-sky-300 p-6 text-slate-800 shadow-xl">
+            <div class="text-base font-bold text-rose-600 mb-2">Không thể khởi tạo không gian 3D</div>
+            <p id="error-detail" class="text-sm text-slate-600 leading-relaxed mb-4">
+                Trình duyệt không hỗ trợ WebGL hoặc thư viện Three.js chưa được tải thành công.
+            </p>
+            <button
+                type="button"
+                onclick="window.location.reload()"
+                class="w-full rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-semibold py-2.5 text-sm transition"
+            >
+                Tải lại trang
+            </button>
+        </div>
+    </div>
+
+    <!-- Bảng chỉ số tu vi, cảnh giới, tâm cảnh, sinh lực & linh thạch ở góc trên bên trái -->
+    <div class="fixed top-3 left-3 z-20 pointer-events-none max-w-[252px]">
+        <div class="pointer-events-auto rounded-2xl bg-slate-900/78 border border-white/20 backdrop-blur-md px-3.5 py-2.5 text-xs text-white shadow-lg space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-emerald-300 font-semibold">Cảnh giới:</span>
+                <span id="realm-text" class="font-bold text-amber-200 truncate">Luyện Khí Tầng 1</span>
+            </div>
+
+            <div>
+                <div class="flex items-center justify-between text-[11px] mb-0.5">
+                    <span class="text-rose-300 font-semibold">Sinh lực (HP):</span>
+                    <span id="hp-text" class="font-mono font-bold text-rose-200">120/120</span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div id="hp-bar" class="h-full bg-rose-400 transition-all duration-150" style="width: 100%"></div>
+                </div>
+            </div>
+
+            <div>
+                <div class="flex items-center justify-between text-[11px] mb-0.5">
+                    <span class="text-cyan-300 font-semibold">Tu vi / Linh khí:</span>
+                    <span id="qi-progress-text" class="font-mono font-bold text-cyan-200">0 / 60</span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div id="qi-bar" class="h-full bg-cyan-400 transition-all duration-150" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 text-[11px]">
+                <span class="text-purple-300 font-semibold">Linh thạch:</span>
+                <span id="spirit-stone-text" class="font-mono font-bold text-purple-200">0</span>
+                <span class="text-white/30">·</span>
+                <span class="text-teal-300 font-semibold">Tâm cảnh:</span>
+                <span id="mindset-text" class="font-bold text-teal-200">Thanh Tĩnh</span>
+            </div>
+
+            <div class="flex items-center gap-1.5 text-[11px]">
+                <span class="text-amber-300 font-semibold">Sát thương:</span>
+                <span id="atk-text" class="font-mono font-bold text-amber-200">24</span>
+                <span class="text-white/40">·</span>
+                <span id="mode-badge" class="font-semibold text-rose-200">Cận chiến</span>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 text-[11px]">
+                <span class="text-sky-300 font-semibold">Trạng thái:</span>
+                <span id="status-text" class="font-medium text-emerald-200 truncate">Đứng nghỉ</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Cụm nút Lôi Kiếp (E) và ngăn kéo Đan Dược / Pháp Bảo / Công Pháp ở góc trên bên phải -->
+    <div class="fixed top-3 right-3 z-20 pointer-events-none flex flex-col items-end gap-2 max-w-[280px]">
+        <div class="pointer-events-auto flex items-center gap-1.5">
+            <button
+                id="btn-skill-burst"
+                type="button"
+                onclick="triggerTribulationSkill()"
+                title="Lôi Kiếp diện rộng (Phím E)"
+                class="rounded-xl bg-indigo-900/85 hover:bg-indigo-700/90 active:scale-95 border border-cyan-300/50 backdrop-blur-md px-2.5 py-1.5 text-[11px] font-bold text-cyan-100 shadow-lg transition flex items-center gap-1"
+            >
+                <span>⚡</span>
+                <span id="skill-btn-label">E · Lôi Kiếp</span>
+            </button>
+
+            <button
+                id="btn-toggle-drawer"
+                type="button"
+                onclick="toggleDrawer()"
+                class="rounded-xl bg-slate-900/80 hover:bg-slate-800/90 active:scale-95 border border-white/25 backdrop-blur-md px-2.5 py-1.5 text-[11px] font-bold text-amber-200 shadow-lg transition flex items-center gap-1"
+            >
+                <span>📜</span>
+                <span id="drawer-toggle-text">Đan · Kiếm · Pháp</span>
+            </button>
+        </div>
+
+        <div
+            id="cultivation-drawer"
+            class="hidden pointer-events-auto w-68 rounded-2xl bg-slate-900/88 border border-white/20 backdrop-blur-md p-3 text-xs text-white shadow-2xl space-y-2.5"
+        >
+            <!-- 3 Tab: Đan Dược / Pháp Bảo / Công Pháp -->
+            <div class="grid grid-cols-3 gap-1 rounded-xl bg-slate-950/75 p-1 border border-white/10">
+                <button
+                    id="tab-pill"
+                    type="button"
+                    onclick="switchDrawerTab('pill')"
+                    class="rounded-lg py-1 text-[11px] font-bold bg-emerald-600/85 text-white transition"
+                >
+                    Đan Dược
+                </button>
+                <button
+                    id="tab-artifact"
+                    type="button"
+                    onclick="switchDrawerTab('artifact')"
+                    class="rounded-lg py-1 text-[11px] font-semibold text-slate-300 hover:text-white transition"
+                >
+                    Pháp Bảo
+                </button>
+                <button
+                    id="tab-technique"
+                    type="button"
+                    onclick="switchDrawerTab('technique')"
+                    class="rounded-lg py-1 text-[11px] font-semibold text-slate-300 hover:text-white transition"
+                >
+                    Công Pháp
+                </button>
+            </div>
+
+            <!-- Tab 1: Đan Dược -->
+            <div id="panel-pill" class="space-y-1.5">
+                <div class="flex items-center justify-between rounded-xl bg-white/5 border border-white/10 p-2">
+                    <div>
+                        <div class="font-bold text-rose-200">Hồi Nguyên Đan</div>
+                        <div class="text-[10px] text-slate-300">Hồi 60 HP · Còn <span id="cnt-heal" class="font-mono text-white">3</span></div>
+                    </div>
+                    <button
+                        type="button"
+                        onclick="usePill('heal')"
+                        class="rounded-lg bg-rose-600/85 hover:bg-rose-500 active:scale-95 px-2.5 py-1 text-[11px] font-bold text-white transition"
+                    >
+                        Dùng
+                    </button>
+                </div>
+
+                <div class="flex items-center justify-between rounded-xl bg-white/5 border border-white/10 p-2">
+                    <div>
+                        <div class="font-bold text-amber-200">Cuồng Lực Đan</div>
+                        <div class="text-[10px] text-slate-300">+16 Công (12s) · Còn <span id="cnt-atk" class="font-mono text-white">2</span></div>
+                    </div>
+                    <button
+                        type="button"
+                        onclick="usePill('atk')"
+                        class="rounded-lg bg-amber-600/85 hover:bg-amber-500 active:scale-95 px-2.5 py-1 text-[11px] font-bold text-white transition"
+                    >
+                        Dùng
+                    </button>
+                </div>
+
+                <div class="flex items-center justify-between rounded-xl bg-white/5 border border-white/10 p-2">
+                    <div>
+                        <div class="font-bold text-cyan-200">Tụ Linh Đan</div>
+                        <div class="text-[10px] text-slate-300">+50 Tu vi · Còn <span id="cnt-qi" class="font-mono text-white">2</span></div>
+                    </div>
+                    <button
+                        type="button"
+                        onclick="usePill('qi')"
+                        class="rounded-lg bg-cyan-600/85 hover:bg-cyan-500 active:scale-95 px-2.5 py-1 text-[11px] font-bold text-white transition"
+                    >
+                        Dùng
+                    </button>
+                </div>
+
+                <button
+                    type="button"
+                    onclick="craftPillBundle()"
+                    class="w-full rounded-xl bg-emerald-700/80 hover:bg-emerald-600/90 active:scale-95 border border-emerald-300/35 py-1.5 text-[11px] font-bold text-emerald-100 transition"
+                >
+                    Luyện Đan (25 Tu vi → +1 Hồi · +1 Công)
+                </button>
+            </div>
+
+            <!-- Tab 2: Pháp Bảo / Phi Kiếm -->
+            <div id="panel-artifact" class="hidden space-y-1.5">
+                <button
+                    type="button"
+                    onclick="equipArtifact('thanh_phong')"
+                    id="art-btn-thanh_phong"
+                    class="w-full flex items-center justify-between rounded-xl bg-cyan-950/75 border border-cyan-300/65 p-2 text-left transition"
+                >
+                    <div>
+                        <div class="font-bold text-cyan-200">Thanh Phong Phi Kiếm</div>
+                        <div class="text-[10px] text-slate-300">+0 Công · Kiếm khí Lam Ngọc</div>
+                    </div>
+                    <span class="text-[10px] font-bold text-cyan-200">Đang dùng</span>
+                </button>
+
+                <button
+                    type="button"
+                    onclick="equipArtifact('xich_diem')"
+                    id="art-btn-xich_diem"
+                    class="w-full flex items-center justify-between rounded-xl bg-white/5 border border-white/10 p-2 text-left hover:bg-white/10 transition"
+                >
+                    <div>
+                        <div class="font-bold text-amber-200">Xích Diễm Trảm Kiếm</div>
+                        <div class="text-[10px] text-slate-300">+14 Công · Kiếm khí Kim Hỏa</div>
+                    </div>
+                    <span class="text-[10px] font-semibold text-slate-300">Trang bị</span>
+                </button>
+
+                <button
+                    type="button"
+                    onclick="equipArtifact('tu_tieu')"
+                    id="art-btn-tu_tieu"
+                    class="w-full flex items-center justify-between rounded-xl bg-white/5 border border-white/10 p-2 text-left hover:bg-white/10 transition"
+                >
+                    <div>
+                        <div class="font-bold text-purple-200">Tử Tiêu Lôi Kiếm</div>
+                        <div class="text-[10px] text-slate-300">+28 Công · Kiếm khí Tử Lôi</div>
+                    </div>
+                    <span class="text-[10px] font-semibold text-slate-300">Trang bị</span>
+                </button>
+            </div>
+
+            <!-- Tab 3: Công Pháp & Lưu Tiến Trình -->
+            <div id="panel-technique" class="hidden space-y-1.5">
+                <button
+                    type="button"
+                    onclick="selectTechnique('thanh_tam')"
+                    id="tech-btn-thanh_tam"
+                    class="w-full flex items-center justify-between rounded-xl bg-teal-950/75 border border-teal-300/65 p-2 text-left transition"
+                >
+                    <div>
+                        <div class="font-bold text-teal-200">Thanh Tâm Dẫn Khí Quyết</div>
+                        <div class="text-[10px] text-slate-300">+35% tốc độ tụ tu vi khi tọa thiền</div>
+                    </div>
+                    <span class="text-[10px] font-bold text-teal-200">Đang tu</span>
+                </button>
+
+                <button
+                    type="button"
+                    onclick="selectTechnique('cuu_thien_loi')"
+                    id="tech-btn-cuu_thien_loi"
+                    class="w-full flex items-center justify-between rounded-xl bg-white/5 border border-white/10 p-2 text-left hover:bg-white/10 transition"
+                >
+                    <div>
+                        <div class="font-bold text-indigo-200">Cửu Thiên Lôi Kinh</div>
+                        <div class="text-[10px] text-slate-300">+25% sát thương Lôi Kiếp & Tầm xa</div>
+                    </div>
+                    <span class="text-[10px] font-semibold text-slate-300">Chọn</span>
+                </button>
+
+                <button
+                    type="button"
+                    onclick="selectTechnique('kim_than_quyet')"
+                    id="tech-btn-kim_than_quyet"
+                    class="w-full flex items-center justify-between rounded-xl bg-white/5 border border-white/10 p-2 text-left hover:bg-white/10 transition"
+                >
+                    <div>
+                        <div class="font-bold text-amber-200">Bất Diệt Kim Thân Quyết</div>
+                        <div class="text-[10px] text-slate-300">+55 Sinh lực tối đa & +10 Cận chiến</div>
+                    </div>
+                    <span class="text-[10px] font-semibold text-slate-300">Chọn</span>
+                </button>
+
+                <div class="pt-1 flex items-center justify-between gap-2">
+                    <span class="text-[10px] text-emerald-300/90">Tự lưu tiến trình</span>
+                    <button
+                        type="button"
+                        onclick="resetSaveProgress()"
+                        class="rounded-lg bg-rose-900/75 hover:bg-rose-700/85 border border-rose-300/35 px-2.5 py-1 text-[10px] font-bold text-rose-100 transition"
+                    >
+                        Reset tiến trình
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Cụm nút điều hướng 4 chiều + nút 'Phi' ở chính giữa (góc dưới bên trái, tách hẳn phía trên hàng nút dưới cùng) -->
+    <div class="fixed bottom-[88px] left-4 z-20 pointer-events-none">
+        <div class="pointer-events-auto rounded-2xl bg-slate-900/75 border border-white/20 backdrop-blur-md p-2 shadow-lg">
+            <div class="grid grid-cols-3 gap-1">
+                <div></div>
+                <button
+                    type="button"
+                    data-move-dir="up"
+                    aria-label="Tiến tới"
+                    class="dpad-btn w-10 h-10 rounded-lg bg-white/15 hover:bg-emerald-500/40 active:bg-emerald-500/65 active:scale-95 border border-white/20 flex items-center justify-center text-xs font-bold text-white transition"
+                >
+                    ▲
+                </button>
+                <div></div>
+
+                <button
+                    type="button"
+                    data-move-dir="left"
+                    aria-label="Sang trái"
+                    class="dpad-btn w-10 h-10 rounded-lg bg-white/15 hover:bg-emerald-500/40 active:bg-emerald-500/65 active:scale-95 border border-white/20 flex items-center justify-center text-xs font-bold text-white transition"
+                >
+                    ◀
+                </button>
+                <button
+                    id="btn-fly-center"
+                    type="button"
+                    onclick="toggleSwordFlight()"
+                    title="Ngự Kiếm Phi Hành (Phím F)"
+                    aria-label="Ngự Kiếm Phi Hành"
+                    class="w-10 h-10 rounded-lg bg-sky-500/30 hover:bg-sky-400/50 active:scale-95 border border-sky-200/50 flex flex-col items-center justify-center leading-none text-white transition shadow-sm"
+                >
+                    <span class="text-[11px] font-extrabold tracking-tight text-sky-100">⚔</span>
+                    <span class="text-[8px] font-semibold text-amber-200 mt-0.5">Phi</span>
+                </button>
+                <button
+                    type="button"
+                    data-move-dir="right"
+                    aria-label="Sang phải"
+                    class="dpad-btn w-10 h-10 rounded-lg bg-white/15 hover:bg-emerald-500/40 active:bg-emerald-500/65 active:scale-95 border border-white/20 flex items-center justify-center text-xs font-bold text-white transition"
+                >
+                    ▶
+                </button>
+
+                <div></div>
+                <button
+                    type="button"
+                    data-move-dir="down"
+                    aria-label="Lùi lại"
+                    class="dpad-btn w-10 h-10 rounded-lg bg-white/15 hover:bg-emerald-500/40 active:bg-emerald-500/65 active:scale-95 border border-white/20 flex items-center justify-center text-xs font-bold text-white transition"
+                >
+                    ▼
+                </button>
+                <div></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Cụm nút đánh tròn lớn và nút tròn nhỏ đổi dạng đẩy cao lên rõ rệt trên-trái nút đánh -->
+    <div class="fixed bottom-[94px] right-5 z-20 pointer-events-none">
+        <div class="pointer-events-auto relative w-28 h-28 flex items-end justify-end">
+            <button
+                id="btn-toggle-mode"
+                type="button"
+                onclick="toggleAttackMode()"
+                title="Chuyển dạng Cận chiến / Tầm xa (Phím Q)"
+                aria-label="Chuyển dạng Cận chiến hoặc Tầm xa"
+                class="absolute top-0 left-0 z-10 w-10 h-10 rounded-full bg-slate-900/85 hover:bg-amber-900/90 active:scale-95 border border-amber-300/75 backdrop-blur-md shadow-lg flex flex-col items-center justify-center leading-none text-white transition"
+            >
+                <span id="mode-switch-icon" class="text-xs font-bold text-amber-200">⇄</span>
+                <span id="mode-switch-label" class="text-[9px] font-bold text-cyan-200 mt-0.5">Xa</span>
+            </button>
+
+            <button
+                id="btn-attack"
+                type="button"
+                onclick="triggerAttack()"
+                title="Đánh (Phím J hoặc Space)"
+                aria-label="Nút đánh"
+                class="w-20 h-20 rounded-full bg-rose-600/90 hover:bg-rose-500/95 active:scale-95 border-2 border-amber-200/85 backdrop-blur-md shadow-xl flex flex-col items-center justify-center leading-tight text-white transition"
+            >
+                <span id="attack-btn-icon" class="text-xl font-extrabold text-amber-100">🗡</span>
+                <span id="attack-btn-label" class="text-[11px] font-bold tracking-wide text-white mt-0.5">Đánh</span>
+                <span id="attack-btn-sub" class="text-[9px] font-semibold text-amber-200/90">Cận chiến</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Hàng nút chức năng dưới cùng -->
+    <div class="fixed bottom-4 right-4 z-20 flex flex-wrap items-center justify-end gap-2 pointer-events-none">
+        <button
+            id="btn-meditate"
+            type="button"
+            onclick="toggleMeditate()"
+            class="pointer-events-auto rounded-xl bg-slate-900/80 hover:bg-cyan-900/85 border border-cyan-300/40 backdrop-blur-md px-3 py-2 text-xs font-semibold text-cyan-200 shadow-lg transition flex items-center gap-1.5"
+        >
+            <span id="meditate-dot" class="w-2 h-2 rounded-full bg-cyan-300"></span>
+            <span>R · Tu Luyện</span>
+        </button>
+
+        <button
+            id="btn-fly-action"
+            type="button"
+            onclick="toggleSwordFlight()"
+            class="pointer-events-auto rounded-xl bg-slate-900/80 hover:bg-sky-900/85 border border-sky-300/40 backdrop-blur-md px-3 py-2 text-xs font-semibold text-sky-200 shadow-lg transition flex items-center gap-1"
+        >
+            <span>⚔</span>
+            <span>F · Ngự Kiếm</span>
+        </button>
+
+        <button
+            id="btn-reset-cam"
+            type="button"
+            onclick="resetCameraBack()"
+            class="pointer-events-auto rounded-xl bg-slate-900/80 hover:bg-emerald-900/85 border border-white/20 backdrop-blur-md px-3 py-2 text-xs font-semibold text-emerald-200 shadow-lg transition"
+        >
+            Đặt lại góc
+        </button>
+    </div>
+
+    <script>
+        // =========================================================================
+        // HẰNG SỐ, CẢNH GIỚI, ĐAN DƯỢC, PHÁP BẢO, CÔNG PHÁP & LƯU TIẾN TRÌNH
+        // =========================================================================
+        const STORAGE_KEY = 'tutien_3d_dong_co_save_v1';
+        const GROUND_Y = 0;
+        const WORLD_SIZE = 140;
+        const MOVE_BOUND = 56;
+        const MOVE_SPEED = 7.0;
+        const FLIGHT_SPEED = 11.5;
+        const FLIGHT_ALTITUDE = 2.15;
+        const BASE_QI_PER_SEC = 13;
+
+        const MELEE_RANGE = 3.5;
+        const RANGED_MAX_RANGE = 25.0;
+        const AOE_SKILL_RANGE = 8.8;
+        const AOE_COOLDOWN_MAX = 4.2;
+        const BASE_MELEE_DAMAGE = 24;
+        const BASE_RANGED_DAMAGE = 20;
+
+        const DEFAULT_CAM = {
+            yaw: 0,
+            pitch: 0.30,
+            distance: 6.2
+        };
+
+        const REALM_TIERS = [
+            { minQi: 0, name: 'Luyện Khí Tầng 1', bonusAtk: 0, bonusHp: 0, mindset: 'Thanh Tĩnh' },
+            { minQi: 60, name: 'Luyện Khí Tầng 3', bonusAtk: 6, bonusHp: 25, mindset: 'Ngưng Thần' },
+            { minQi: 150, name: 'Trúc Cơ Sơ Kỳ', bonusAtk: 15, bonusHp: 60, mindset: 'Đạo Tâm Kiên Định' },
+            { minQi: 300, name: 'Kim Đan Sơ Kỳ', bonusAtk: 28, bonusHp: 110, mindset: 'Kiếm Ý Thông Minh' },
+            { minQi: 550, name: 'Nguyên Anh Kỳ', bonusAtk: 46, bonusHp: 180, mindset: 'Thần Du Thiên Địa' },
+            { minQi: 900, name: 'Hóa Thần · Chân Tiên', bonusAtk: 74, bonusHp: 280, mindset: 'Vô Ngã Thái Hư' }
+        ];
+
+        const ARTIFACTS = {
+            thanh_phong: {
+                id: 'thanh_phong',
+                name: 'Thanh Phong Phi Kiếm',
+                bonusAtk: 0,
+                bladeColor: 0xe6f8f5,
+                emissiveColor: 0x48cae4,
+                slashColor: 0x90e0ef,
+                aoeColor: 0x48cae4
+            },
+            xich_diem: {
+                id: 'xich_diem',
+                name: 'Xích Diễm Trảm Kiếm',
+                bonusAtk: 14,
+                bladeColor: 0xfff3b0,
+                emissiveColor: 0xf77f00,
+                slashColor: 0xfca311,
+                aoeColor: 0xff7b00
+            },
+            tu_tieu: {
+                id: 'tu_tieu',
+                name: 'Tử Tiêu Lôi Kiếm',
+                bonusAtk: 28,
+                bladeColor: 0xf3e8ff,
+                emissiveColor: 0x9d4edd,
+                slashColor: 0xc77dff,
+                aoeColor: 0xb5179e
+            }
+        };
+
+        const TECHNIQUES = {
+            thanh_tam: {
+                id: 'thanh_tam',
+                name: 'Thanh Tâm Dẫn Khí Quyết',
+                qiMult: 1.35,
+                rangedMult: 1.0,
+                aoeMult: 1.0,
+                meleeBonus: 0,
+                hpBonus: 0
+            },
+            cuu_thien_loi: {
+                id: 'cuu_thien_loi',
+                name: 'Cửu Thiên Lôi Kinh',
+                qiMult: 1.0,
+                rangedMult: 1.25,
+                aoeMult: 1.25,
+                meleeBonus: 0,
+                hpBonus: 0
+            },
+            kim_than_quyet: {
+                id: 'kim_than_quyet',
+                name: 'Bất Diệt Kim Thân Quyết',
+                qiMult: 1.0,
+                rangedMult: 1.0,
+                aoeMult: 1.0,
+                meleeBonus: 10,
+                hpBonus: 55
+            }
+        };
+
+        // Tham chiếu Three.js
+        let scene = null;
+        let camera = null;
+        let renderer = null;
+        let clock = null;
+        let animationFrameId = null;
+
+        // Tham chiếu nhân vật 3D, kiếm chiến đấu, chiêu lôi kiếp & cảnh quan
+        let playerGroup = null;
+        let bodyPivot = null;
+        let headGroup = null;
+        let leftLeg = null;
+        let rightLeg = null;
+        let leftUpperArm = null;
+        let leftForearm = null;
+        let rightUpperArm = null;
+        let rightForearm = null;
+        let frontApron = null;
+        let backCoat = null;
+        let silkRibbonLeft = null;
+        let silkRibbonRight = null;
+        let backSwordGroup = null;
+        let orbitSwordGroup = null;
+        let handSwordGroup = null;
+        let meleeSlashArc = null;
+        let flyingSwordGroup = null;
+        let flyingSwordAura = null;
+        let projectileSwordGroup = null;
+        let tribulationRingMesh = null;
+        let tribulationBeamMesh = null;
+        let cushionGroup = null;
+        let qiRingInner = null;
+        let qiRingOuter = null;
+        let qiOrbsGroup = null;
+        let pondWaterMesh = null;
+        const lanternLights = [];
+
+        let bladeSharedMat = null;
+        let slashSharedMat = null;
+        let tribulationSharedMat = null;
+
+        const creatures = [];
+
+        const playerState = {
+            x: 0,
+            y: GROUND_Y,
+            z: 0,
+            facingAngle: 0,
+            isMoving: false,
+            isMeditating: false,
+            isFlying: false,
+            walkPhase: 0,
+            meditateBlend: 0,
+            flightBlend: 0,
+            jumpPhase: 0,
+            hp: 120,
+            maxHp: 120,
+            qiPoints: 0,
+            spiritStones: 0,
+            qiAccumulator: 0,
+            realmIndex: 0,
+            artifactId: 'thanh_phong',
+            techniqueId: 'thanh_tam',
+            pills: {
+                heal: 3,
+                atk: 2,
+                qi: 2
+            },
+            atkBuffTimer: 0,
+            atkBuffValue: 16,
+            tribulationTimer: 0,
+            tribulationCooldown: 0
+        };
+
+        const combatState = {
+            mode: 'melee', // 'melee' | 'ranged'
+            slashTimer: 0,
+            slashCooldown: 0,
+            projectile: {
+                active: false,
+                phase: 'idle', // 'idle' | 'thrust' | 'return'
+                pos: new THREE.Vector3(),
+                dir: new THREE.Vector3(0, 0, -1),
+                speed: 30,
+                targetId: -1,
+                damage: BASE_RANGED_DAMAGE,
+                hitApplied: false
+            }
+        };
+
+        const moveInput = {
+            up: false,
+            down: false,
+            left: false,
+            right: false
+        };
+
+        const camState = {
+            yaw: DEFAULT_CAM.yaw,
+            pitch: DEFAULT_CAM.pitch,
+            distance: DEFAULT_CAM.distance,
+            targetYaw: DEFAULT_CAM.yaw,
+            targetPitch: DEFAULT_CAM.pitch,
+            targetDistance: DEFAULT_CAM.distance,
+            isDragging: false,
+            activePointerId: null,
+            lastX: 0,
+            lastY: 0,
+            lookTarget: new THREE.Vector3(0, 1.05, 0)
+        };
+
+        // =========================================================================
+        // LƯU & KHÔI PHỤC TIẾN TRÌNH TU TIÊN QUA LOCALSTORAGE
+        // =========================================================================
+        function saveGameProgress() {
+            try {
+                const payload = {
+                    x: playerState.x,
+                    z: playerState.z,
+                    facingAngle: playerState.facingAngle,
+                    hp: playerState.hp,
+                    qiPoints: playerState.qiPoints,
+                    spiritStones: playerState.spiritStones,
+                    artifactId: playerState.artifactId,
+                    techniqueId: playerState.techniqueId,
+                    pills: { ...playerState.pills }
+                };
+                window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+            } catch (_) {}
+        }
+
+        function loadGameProgress() {
+            try {
+                const raw = window.localStorage.getItem(STORAGE_KEY);
+                if (!raw) return;
+                const data = JSON.parse(raw);
+                if (!data || typeof data !== 'object') return;
+
+                if (typeof data.x === 'number' && Number.isFinite(data.x)) {
+                    playerState.x = THREE.MathUtils.clamp(data.x, -MOVE_BOUND, MOVE_BOUND);
+                }
+                if (typeof data.z === 'number' && Number.isFinite(data.z)) {
+                    playerState.z = THREE.MathUtils.clamp(data.z, -MOVE_BOUND, MOVE_BOUND);
+                }
+                if (typeof data.facingAngle === 'number' && Number.isFinite(data.facingAngle)) {
+                    playerState.facingAngle = data.facingAngle;
+                }
+                if (typeof data.qiPoints === 'number' && Number.isFinite(data.qiPoints)) {
+                    playerState.qiPoints = Math.max(0, Math.floor(data.qiPoints));
+                }
+                if (typeof data.spiritStones === 'number' && Number.isFinite(data.spiritStones)) {
+                    playerState.spiritStones = Math.max(0, Math.floor(data.spiritStones));
+                }
+                if (data.artifactId && ARTIFACTS[data.artifactId]) {
+                    playerState.artifactId = data.artifactId;
+                }
+                if (data.techniqueId && TECHNIQUES[data.techniqueId]) {
+                    playerState.techniqueId = data.techniqueId;
+                }
+                if (data.pills && typeof data.pills === 'object') {
+                    playerState.pills.heal = Math.max(0, Math.floor(data.pills.heal ?? 3));
+                    playerState.pills.atk = Math.max(0, Math.floor(data.pills.atk ?? 2));
+                    playerState.pills.qi = Math.max(0, Math.floor(data.pills.qi ?? 2));
+                }
+
+                recalculatePlayerMaxHp(false);
+                if (typeof data.hp === 'number' && Number.isFinite(data.hp)) {
+                    playerState.hp = THREE.MathUtils.clamp(Math.floor(data.hp), 1, playerState.maxHp);
+                } else {
+                    playerState.hp = playerState.maxHp;
+                }
+            } catch (_) {}
+        }
+
+        function resetSaveProgress() {
+            try {
+                window.localStorage.removeItem(STORAGE_KEY);
+            } catch (_) {}
+            playerState.x = 0;
+            playerState.y = GROUND_Y;
+            playerState.z = 0;
+            playerState.facingAngle = 0;
+            playerState.isMeditating = false;
+            playerState.isFlying = false;
+            playerState.qiPoints = 0;
+            playerState.spiritStones = 0;
+            playerState.qiAccumulator = 0;
+            playerState.realmIndex = 0;
+            playerState.artifactId = 'thanh_phong';
+            playerState.techniqueId = 'thanh_tam';
+            playerState.pills = { heal: 3, atk: 2, qi: 2 };
+            playerState.atkBuffTimer = 0;
+            playerState.tribulationCooldown = 0;
+            playerState.tribulationTimer = 0;
+            recalculatePlayerMaxHp(false);
+            playerState.hp = playerState.maxHp;
+            applyArtifactColors();
+            resetCameraBack();
+            updateHud();
+            showToast('Đã đặt lại toàn bộ tiến trình tu tiên');
+        }
+
+        // =========================================================================
+        // THÔNG BÁO NỔI & NGĂN KÉO ĐAN DƯỢC / PHÁP BẢO / CÔNG PHÁP
+        // =========================================================================
+        function showToast(text) {
+            const wrap = document.getElementById('toast-container');
+            if (!wrap) return;
+            wrap.innerHTML = '';
+            const el = document.createElement('div');
+            el.className = 'toast-banner rounded-xl bg-slate-900/88 border border-amber-300/60 backdrop-blur-md px-3.5 py-1.5 text-xs font-bold text-amber-100 shadow-lg whitespace-nowrap';
+            el.textContent = text;
+            wrap.appendChild(el);
+        }
+
+        function toggleDrawer() {
+            const drawer = document.getElementById('cultivation-drawer');
+            if (!drawer) return;
+            drawer.classList.toggle('hidden');
+        }
+
+        function switchDrawerTab(tab) {
+            const tabs = ['pill', 'artifact', 'technique'];
+            tabs.forEach((key) => {
+                const btn = document.getElementById(`tab-${key}`);
+                const panel = document.getElementById(`panel-${key}`);
+                const active = key === tab;
+                if (panel) panel.classList.toggle('hidden', !active);
+                if (btn) {
+                    btn.className = active
+                        ? 'rounded-lg py-1 text-[11px] font-bold bg-emerald-600/85 text-white transition'
+                        : 'rounded-lg py-1 text-[11px] font-semibold text-slate-300 hover:text-white transition';
+                }
+            });
+        }
+
+        function applyArtifactColors() {
+            const art = ARTIFACTS[playerState.artifactId] || ARTIFACTS.thanh_phong;
+            if (bladeSharedMat) {
+                bladeSharedMat.color.setHex(art.bladeColor);
+                bladeSharedMat.emissive.setHex(art.emissiveColor);
+            }
+            if (slashSharedMat) {
+                slashSharedMat.color.setHex(art.slashColor);
+            }
+            if (tribulationSharedMat) {
+                tribulationSharedMat.color.setHex(art.aoeColor);
+            }
+        }
+
+        function usePill(kind) {
+            if (kind === 'heal') {
+                if (playerState.pills.heal <= 0) {
+                    showToast('Hết Hồi Nguyên Đan!');
+                    return;
+                }
+                if (playerState.hp >= playerState.maxHp) {
+                    showToast('Sinh lực đã đầy!');
+                    return;
+                }
+                playerState.pills.heal -= 1;
+                const prevHp = playerState.hp;
+                playerState.hp = Math.min(playerState.maxHp, playerState.hp + 60);
+                saveGameProgress();
+                showToast(`Dùng Hồi Nguyên Đan (+${playerState.hp - prevHp} HP)`);
+            } else if (kind === 'atk') {
+                if (playerState.pills.atk <= 0) {
+                    showToast('Hết Cuồng Lực Đan!');
+                    return;
+                }
+                playerState.pills.atk -= 1;
+                playerState.atkBuffTimer = 12.0;
+                saveGameProgress();
+                showToast(`Dùng Cuồng Lực Đan (+${playerState.atkBuffValue} Công trong 12s)`);
+            } else if (kind === 'qi') {
+                if (playerState.pills.qi <= 0) {
+                    showToast('Hết Tụ Linh Đan!');
+                    return;
+                }
+                playerState.pills.qi -= 1;
+                playerState.qiPoints += 50;
+                checkRealmBreakthrough(true);
+                saveGameProgress();
+                showToast('Dùng Tụ Linh Đan (+50 Tu vi)');
+            }
+            updateHud();
+        }
+
+        function craftPillBundle() {
+            if (playerState.qiPoints < 25) {
+                showToast('Cần ít nhất 25 Tu vi để luyện đan!');
+                return;
+            }
+            playerState.qiPoints -= 25;
+            playerState.pills.heal += 1;
+            playerState.pills.atk += 1;
+            checkRealmBreakthrough(false);
+            saveGameProgress();
+            showToast('Luyện đan thành công (+1 Hồi Nguyên, +1 Cuồng Lực)');
+            updateHud();
+        }
+
+        function equipArtifact(artifactId) {
+            const art = ARTIFACTS[artifactId];
+            if (!art) return;
+            playerState.artifactId = art.id;
+            applyArtifactColors();
+            saveGameProgress();
+            showToast(`Đã trang bị ${art.name}`);
+            updateHud();
+        }
+
+        function selectTechnique(techniqueId) {
+            const tech = TECHNIQUES[techniqueId];
+            if (!tech) return;
+            playerState.techniqueId = tech.id;
+            recalculatePlayerMaxHp(true);
+            saveGameProgress();
+            showToast(`Đang tu luyện công pháp: ${tech.name}`);
+            updateHud();
+        }
+
+        // =========================================================================
+        // KIỂM TRA WEBGL & HIỂN THỊ THÔNG BÁO DỰ PHÒNG
+        // =========================================================================
+        function showFallbackError(message) {
+            const banner = document.getElementById('error-banner');
+            const detail = document.getElementById('error-detail');
+            if (detail && message) {
+                detail.textContent = message;
+            }
+            if (banner) {
+                banner.classList.remove('hidden');
+            }
+        }
+
+        function isWebGLAvailable() {
+            try {
+                const canvas = document.createElement('canvas');
+                return Boolean(
+                    window.WebGLRenderingContext &&
+                    (canvas.getContext('webgl2') || canvas.getContext('webgl') || canvas.getContext('experimental-webgl'))
+                );
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function syncRendererSize() {
+            if (!renderer || !camera) return;
+            const container = document.getElementById('scene-container');
+            const width = Math.max(container ? container.clientWidth : window.innerWidth, window.innerWidth || 1, 1);
+            const height = Math.max(container ? container.clientHeight : window.innerHeight, window.innerHeight || 1, 1);
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+            renderer.setSize(width, height, false);
+            renderer.domElement.style.width = '100%';
+            renderer.domElement.style.height = '100%';
+        }
+
+        // =========================================================================
+        // DỰNG CẢNH QUAN ĐỒNG CỎ 3D: CỎ XANH ĐẬM, CÂY ĐÀO/TÙNG, AO NƯỚC, ĐÁ RÊU, HOA, ĐÈN ĐÁ & ĐƯỜNG ĐÁ
+        // =========================================================================
+        function buildGrasslandEnvironment() {
+            const groundGeo = new THREE.PlaneGeometry(WORLD_SIZE * 2.4, WORLD_SIZE * 2.4, 48, 48);
+            groundGeo.rotateX(-Math.PI / 2);
+            const groundMat = new THREE.MeshStandardMaterial({
+                color: 0x2f6b34,
+                roughness: 0.88,
+                metalness: 0.02
+            });
+            const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+            groundMesh.position.y = GROUND_Y;
+            groundMesh.receiveShadow = true;
+            scene.add(groundMesh);
+
+            // Đường đá trung tâm & lối mòn lát đá
+            const stonePathMat = new THREE.MeshStandardMaterial({
+                color: 0xb8b2a6,
+                roughness: 0.82,
+                metalness: 0.04
+            });
+            const centerPlaza = new THREE.Mesh(
+                new THREE.CylinderGeometry(1.75, 1.9, 0.05, 24),
+                stonePathMat
+            );
+            centerPlaza.position.set(0, GROUND_Y + 0.015, 0);
+            centerPlaza.receiveShadow = true;
+            scene.add(centerPlaza);
+
+            const pathSteps = 20;
+            for (let i = 0; i < pathSteps; i++) {
+                const angle = (i / pathSteps) * Math.PI * 2;
+                const radius = 3.2 + Math.sin(angle * 3) * 0.25;
+                const slab = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.42 + (i % 3) * 0.06, 0.48 + (i % 2) * 0.05, 0.06, 7),
+                    stonePathMat
+                );
+                slab.position.set(Math.cos(angle) * radius, GROUND_Y + 0.02, Math.sin(angle) * radius);
+                slab.rotation.y = angle * 0.7;
+                slab.receiveShadow = true;
+                scene.add(slab);
+            }
+
+            // Ao nước viền đá
+            const pondX = -11.5;
+            const pondZ = -9.5;
+            const pondRim = new THREE.Mesh(
+                new THREE.TorusGeometry(3.4, 0.34, 8, 24),
+                new THREE.MeshStandardMaterial({ color: 0x8d99ae, roughness: 0.78 })
+            );
+            pondRim.rotation.x = Math.PI / 2;
+            pondRim.position.set(pondX, GROUND_Y + 0.06, pondZ);
+            pondRim.receiveShadow = true;
+            scene.add(pondRim);
+
+            pondWaterMesh = new THREE.Mesh(
+                new THREE.CircleGeometry(3.32, 28),
+                new THREE.MeshStandardMaterial({
+                    color: 0x2b9eb3,
+                    emissive: 0x124e66,
+                    emissiveIntensity: 0.16,
+                    roughness: 0.22,
+                    metalness: 0.25
+                })
+            );
+            pondWaterMesh.rotation.x = -Math.PI / 2;
+            pondWaterMesh.position.set(pondX, GROUND_Y + 0.04, pondZ);
+            pondWaterMesh.receiveShadow = true;
+            scene.add(pondWaterMesh);
+
+            // Cụm cỏ xanh lá đậm (#245929 / #2f6b34 / #387a3c)
+            const grassColors = [0x245929, 0x2f6b34, 0x387a3c];
+            const grassMats = grassColors.map(
+                (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, flatShading: true })
+            );
+            const bladeGeo = new THREE.ConeGeometry(0.085, 0.46, 4);
+            bladeGeo.translate(0, 0.23, 0);
+
+            let seed = 1337;
+            const rand = () => {
+                seed = (seed * 16807) % 2147483647;
+                return (seed - 1) / 2147483646;
+            };
+
+            for (let i = 0; i < 420; i++) {
+                const gx = (rand() - 0.5) * 92;
+                const gz = (rand() - 0.5) * 92;
+                if (Math.hypot(gx - pondX, gz - pondZ) < 3.65) continue;
+                if (Math.hypot(gx, gz) < 1.85) continue;
+
+                const blade = new THREE.Mesh(bladeGeo, grassMats[i % grassMats.length]);
+                const s = 0.75 + rand() * 0.9;
+                blade.scale.set(s, s, s);
+                blade.position.set(gx, GROUND_Y, gz);
+                blade.rotation.set((rand() - 0.5) * 0.25, rand() * Math.PI * 2, (rand() - 0.5) * 0.25);
+                blade.castShadow = true;
+                blade.receiveShadow = true;
+                scene.add(blade);
+            }
+
+            // Hoa dại rải rác trên đồng cỏ
+            const flowerColors = [0xfff3b0, 0xffb5a7, 0xe0fbfc, 0xfde4cf];
+            const flowerMats = flowerColors.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55 }));
+            const flowerGeo = new THREE.DodecahedronGeometry(0.11, 0);
+
+            for (let i = 0; i < 115; i++) {
+                const fx = (rand() - 0.5) * 76;
+                const fz = (rand() - 0.5) * 76;
+                if (Math.hypot(fx - pondX, fz - pondZ) < 3.7) continue;
+                if (Math.hypot(fx, fz) < 1.8) continue;
+                const flower = new THREE.Mesh(flowerGeo, flowerMats[i % flowerMats.length]);
+                flower.position.set(fx, GROUND_Y + 0.14, fz);
+                flower.scale.set(1.1, 0.65, 1.1);
+                scene.add(flower);
+            }
+
+            // Cây đào & cây tùng tiên hiệp
+            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6f4e37, roughness: 0.85 });
+            const pineMat = new THREE.MeshStandardMaterial({ color: 0x24593c, roughness: 0.78, flatShading: true });
+            const peachMat = new THREE.MeshStandardMaterial({ color: 0xf4978e, roughness: 0.72, flatShading: true });
+
+            const treeCoords = [
+                [-7.5, -3.5, 1.15, true],
+                [8.2, -4.2, 1.25, false],
+                [-9.5, 5.2, 1.1, false],
+                [9.6, 5.8, 1.2, true],
+                [-16.5, 11.0, 1.35, true],
+                [15.8, -12.5, 1.3, false],
+                [3.5, -15.5, 1.25, true],
+                [-4.2, 15.0, 1.15, false]
+            ];
+
+            treeCoords.forEach(([tx, tz, sc, isPeach], idx) => {
+                const tree = new THREE.Group();
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24 * sc, 0.36 * sc, 2.2 * sc, 8), trunkMat);
+                trunk.position.y = 1.1 * sc;
+                trunk.castShadow = true;
+                trunk.receiveShadow = true;
+                tree.add(trunk);
+
+                const crownMat = isPeach ? peachMat : pineMat;
+                const crownMain = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55 * sc, 1), crownMat);
+                crownMain.position.y = 2.95 * sc;
+                crownMain.scale.set(1.05, 0.88, 1.05);
+                crownMain.castShadow = true;
+                crownMain.receiveShadow = true;
+                tree.add(crownMain);
+
+                const crownSub = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05 * sc, 0), isPeach ? pineMat : peachMat);
+                crownSub.position.set(0.65 * sc, 2.5 * sc, 0.45 * sc);
+                crownSub.castShadow = true;
+                tree.add(crownSub);
+
+                tree.position.set(tx, GROUND_Y, tz);
+                tree.rotation.y = idx * 0.9;
+                scene.add(tree);
+            });
+
+            // Đá rêu phong xung quanh đồng cỏ và ven ao
+            const rockMat = new THREE.MeshStandardMaterial({ color: 0x7f8c8d, roughness: 0.84, flatShading: true });
+            const mossCapMat = new THREE.MeshStandardMaterial({ color: 0x3b6e3c, roughness: 0.82, flatShading: true });
+
+            const rockCoords = [
+                [-4.2, -2.6, 0.75],
+                [4.8, -3.1, 0.85],
+                [-5.4, 4.4, 0.7],
+                [5.6, 4.2, 0.9],
+                [-14.5, -4.0, 1.1],
+                [13.5, 2.5, 1.05],
+                [-8.2, -8.5, 0.8]
+            ];
+
+            rockCoords.forEach(([rx, rz, rsc], idx) => {
+                const rockGroup = new THREE.Group();
+                const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.72 * rsc, 0), rockMat);
+                rock.position.y = 0.36 * rsc;
+                rock.scale.set(1.2, 0.75, 1.0);
+                rock.castShadow = true;
+                rock.receiveShadow = true;
+                rockGroup.add(rock);
+
+                const mossCap = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46 * rsc, 0), mossCapMat);
+                mossCap.position.set(0.06 * rsc, 0.62 * rsc, -0.04 * rsc);
+                mossCap.scale.set(1.05, 0.45, 0.95);
+                rockGroup.add(mossCap);
+
+                rockGroup.position.set(rx, GROUND_Y, rz);
+                rockGroup.rotation.y = idx * 1.1;
+                scene.add(rockGroup);
+            });
+
+            // Đèn đá cổ tiên hiệp
+            const lanternStoneMat = new THREE.MeshStandardMaterial({ color: 0x7a8288, roughness: 0.82, flatShading: true });
+            const lanternGlowMat = new THREE.MeshStandardMaterial({
+                color: 0xffe599,
+                emissive: 0xffb703,
+                emissiveIntensity: 0.75,
+                roughness: 0.3
+            });
+            const lanternCoords = [
+                [-2.6, -2.6],
+                [2.6, -2.6],
+                [-7.8, -6.8]
+            ];
+
+            lanternCoords.forEach(([lx, lz]) => {
+                const lantern = new THREE.Group();
+                const base = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.16, 6), lanternStoneMat);
+                base.position.y = 0.08;
+                base.castShadow = true;
+                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.68, 6), lanternStoneMat);
+                post.position.y = 0.48;
+                post.castShadow = true;
+                const chamber = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.32), lanternGlowMat);
+                chamber.position.y = 0.94;
+                const roof = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.26, 4), lanternStoneMat);
+                roof.rotation.y = Math.PI / 4;
+                roof.position.y = 1.2;
+                roof.castShadow = true;
+
+                lantern.add(base, post, chamber, roof);
+                lantern.position.set(lx, GROUND_Y, lz);
+                scene.add(lantern);
+                lanternLights.push(chamber);
+            });
+        }
+
+        // =========================================================================
+        // DỰNG NHÂN VẬT TU TIÊN 3D LIỀN KHỚP & CÁC DẠNG KIẾM CHIẾN ĐẤU / PHI HÀNH
+        // =========================================================================
+        function buildCharacter() {
+            const startArt = ARTIFACTS[playerState.artifactId] || ARTIFACTS.thanh_phong;
+
+            bladeSharedMat = new THREE.MeshStandardMaterial({
+                color: startArt.bladeColor,
+                emissive: startArt.emissiveColor,
+                emissiveIntensity: 0.42,
+                roughness: 0.24,
+                metalness: 0.68
+            });
+
+            slashSharedMat = new THREE.MeshBasicMaterial({
+                color: startArt.slashColor,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 0.72
+            });
+
+            tribulationSharedMat = new THREE.MeshBasicMaterial({
+                color: startArt.aoeColor,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 0.58
+            });
+
+            playerGroup = new THREE.Group();
+            playerGroup.position.set(playerState.x, playerState.y, playerState.z);
+            playerGroup.rotation.y = playerState.facingAngle;
+
+            // Bồ đoàn + vòng linh khí khi Tu Luyện (R)
+            cushionGroup = new THREE.Group();
+            cushionGroup.visible = false;
+
+            const cushionPad = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.62, 0.72, 0.14, 24),
+                new THREE.MeshStandardMaterial({ color: 0x3b8f82, roughness: 0.58, metalness: 0.08 })
+            );
+            cushionPad.position.y = 0.07;
+            cushionPad.castShadow = true;
+            cushionPad.receiveShadow = true;
+            cushionGroup.add(cushionPad);
+
+            const cushionGoldRim = new THREE.Mesh(
+                new THREE.TorusGeometry(0.64, 0.028, 10, 32),
+                new THREE.MeshStandardMaterial({ color: 0xe9c46a, roughness: 0.36, metalness: 0.55 })
+            );
+            cushionGoldRim.rotation.x = Math.PI / 2;
+            cushionGoldRim.position.y = 0.135;
+            cushionGroup.add(cushionGoldRim);
+
+            qiRingInner = new THREE.Mesh(
+                new THREE.RingGeometry(0.78, 0.98, 48),
+                new THREE.MeshBasicMaterial({
+                    color: 0x52b788,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.68
+                })
+            );
+            qiRingInner.rotation.x = -Math.PI / 2;
+            qiRingInner.position.y = 0.025;
+            cushionGroup.add(qiRingInner);
+
+            qiRingOuter = new THREE.Mesh(
+                new THREE.RingGeometry(1.12, 1.24, 48),
+                new THREE.MeshBasicMaterial({
+                    color: 0x95d5b2,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.45
+                })
+            );
+            qiRingOuter.rotation.x = -Math.PI / 2;
+            qiRingOuter.position.y = 0.02;
+            cushionGroup.add(qiRingOuter);
+
+            qiOrbsGroup = new THREE.Group();
+            const orbGeo = new THREE.SphereGeometry(0.05, 8, 8);
+            const orbMat = new THREE.MeshBasicMaterial({ color: 0xd8f3dc });
+            for (let i = 0; i < 12; i++) {
+                const orb = new THREE.Mesh(orbGeo, orbMat);
+                orb.userData.baseAngle = (i / 12) * Math.PI * 2;
+                orb.userData.radius = 0.88 + (i % 3) * 0.18;
+                orb.userData.height = 0.25 + (i % 4) * 0.3;
+                qiOrbsGroup.add(orb);
+            }
+            cushionGroup.add(qiOrbsGroup);
+            playerGroup.add(cushionGroup);
+
+            // Thân nhân vật đạo nhân liền khớp
+            bodyPivot = new THREE.Group();
+            playerGroup.add(bodyPivot);
+
+            const robeJadeMat = new THREE.MeshStandardMaterial({ color: 0x2d8a8c, roughness: 0.5, metalness: 0.08 });
+            const robeCreamMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.6 });
+            const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xe9c46a, roughness: 0.36, metalness: 0.56 });
+            const jadePendantMat = new THREE.MeshStandardMaterial({
+                color: 0x52b788,
+                emissive: 0x2d6a4f,
+                emissiveIntensity: 0.25,
+                roughness: 0.26
+            });
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0xf4cfa9, roughness: 0.54 });
+            const hairMat = new THREE.MeshStandardMaterial({ color: 0x1f2933, roughness: 0.45 });
+            const silkMat = new THREE.MeshStandardMaterial({
+                color: 0x90e0ef,
+                roughness: 0.42,
+                side: THREE.DoubleSide
+            });
+
+            const hipCore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.16, 16), robeJadeMat);
+            hipCore.position.y = 0.72;
+            hipCore.castShadow = true;
+            bodyPivot.add(hipCore);
+
+            const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.29, 0.78, 16), robeJadeMat);
+            torso.position.y = 1.15;
+            torso.castShadow = true;
+            bodyPivot.add(torso);
+
+            const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.185, 0.16, 14), robeCreamMat);
+            collar.position.y = 1.52;
+            bodyPivot.add(collar);
+
+            const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.265, 0.11, 16), goldTrimMat);
+            belt.position.y = 0.86;
+            belt.castShadow = true;
+            bodyPivot.add(belt);
+
+            const pendant = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), jadePendantMat);
+            pendant.position.set(0.24, 0.74, -0.14);
+            pendant.scale.set(0.65, 1.25, 0.35);
+            bodyPivot.add(pendant);
+
+            frontApron = new THREE.Mesh(
+                new THREE.BoxGeometry(0.3, 0.48, 0.032),
+                new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.58, side: THREE.DoubleSide })
+            );
+            frontApron.position.set(0, 0.62, -0.2);
+            frontApron.rotation.x = -0.14;
+            frontApron.castShadow = true;
+            bodyPivot.add(frontApron);
+
+            backCoat = new THREE.Mesh(
+                new THREE.BoxGeometry(0.5, 0.72, 0.05),
+                new THREE.MeshStandardMaterial({ color: 0x247375, roughness: 0.56, side: THREE.DoubleSide })
+            );
+            backCoat.position.set(0, 1.12, 0.21);
+            backCoat.rotation.x = 0.14;
+            backCoat.castShadow = true;
+            bodyPivot.add(backCoat);
+
+            headGroup = new THREE.Group();
+            headGroup.position.set(0, 1.76, 0);
+            bodyPivot.add(headGroup);
+
+            const neckJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.105, 0.14, 12), skinMat);
+            neckJoint.position.y = -0.12;
+            headGroup.add(neckJoint);
+
+            const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.21, 18, 18), skinMat);
+            headMesh.castShadow = true;
+            headGroup.add(headMesh);
+
+            const noseMesh = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.08, 6), skinMat);
+            noseMesh.rotation.x = -Math.PI / 2;
+            noseMesh.position.set(0, -0.01, -0.23);
+            headGroup.add(noseMesh);
+
+            const bun = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 14), hairMat);
+            bun.position.set(0, 0.11, 0.18);
+            headGroup.add(bun);
+
+            const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.1, 12), goldTrimMat);
+            crown.position.set(0, 0.18, 0.12);
+            crown.rotation.x = 0.32;
+            headGroup.add(crown);
+
+            const hairpin = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.34, 8), goldTrimMat);
+            hairpin.rotation.z = Math.PI / 2;
+            hairpin.position.set(0, 0.17, 0.13);
+            headGroup.add(hairpin);
+
+            const ribbonGeo = new THREE.BoxGeometry(0.044, 0.44, 0.015);
+            silkRibbonLeft = new THREE.Mesh(ribbonGeo, silkMat);
+            silkRibbonLeft.position.set(-0.06, -0.1, 0.24);
+            silkRibbonLeft.rotation.x = 0.22;
+            headGroup.add(silkRibbonLeft);
+
+            silkRibbonRight = new THREE.Mesh(ribbonGeo, silkMat);
+            silkRibbonRight.position.set(0.06, -0.1, 0.24);
+            silkRibbonRight.rotation.x = 0.22;
+            headGroup.add(silkRibbonRight);
+
+            function createArmRig(sideSign) {
+                const shoulderPivot = new THREE.Group();
+                shoulderPivot.position.set(sideSign * 0.27, 1.46, 0);
+
+                const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 12), robeJadeMat);
+                shoulderCap.castShadow = true;
+                shoulderPivot.add(shoulderCap);
+
+                const upperArmMesh = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.072, 0.082, 0.28, 12),
+                    robeJadeMat
+                );
+                upperArmMesh.position.y = -0.14;
+                upperArmMesh.castShadow = true;
+                shoulderPivot.add(upperArmMesh);
+
+                const elbowPivot = new THREE.Group();
+                elbowPivot.position.set(0, -0.28, 0);
+                shoulderPivot.add(elbowPivot);
+
+                const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 10), robeJadeMat);
+                elbowPivot.add(elbowCap);
+
+                const sleeveForearm = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.085, 0.135, 0.28, 12),
+                    robeJadeMat
+                );
+                sleeveForearm.position.y = -0.14;
+                sleeveForearm.castShadow = true;
+                elbowPivot.add(sleeveForearm);
+
+                const cuff = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.138, 0.142, 0.045, 12),
+                    robeCreamMat
+                );
+                cuff.position.y = -0.27;
+                elbowPivot.add(cuff);
+
+                const hand = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 10), skinMat);
+                hand.position.y = -0.31;
+                elbowPivot.add(hand);
+
+                return { shoulder: shoulderPivot, forearm: elbowPivot };
+            }
+
+            const leftArmRig = createArmRig(-1);
+            leftUpperArm = leftArmRig.shoulder;
+            leftForearm = leftArmRig.forearm;
+            bodyPivot.add(leftUpperArm);
+
+            const rightArmRig = createArmRig(1);
+            rightUpperArm = rightArmRig.shoulder;
+            rightForearm = rightArmRig.forearm;
+            bodyPivot.add(rightUpperArm);
+
+            const legGeo = new THREE.CylinderGeometry(0.095, 0.11, 0.62, 12);
+            legGeo.translate(0, -0.31, 0);
+            const bootGeo = new THREE.BoxGeometry(0.14, 0.11, 0.22);
+            bootGeo.translate(0, -0.665, -0.03);
+
+            leftLeg = new THREE.Group();
+            leftLeg.position.set(-0.125, 0.72, 0);
+            const hipCapL = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 10), robeJadeMat);
+            const lLegMesh = new THREE.Mesh(legGeo, robeCreamMat);
+            lLegMesh.castShadow = true;
+            const lBoot = new THREE.Mesh(bootGeo, goldTrimMat);
+            lBoot.castShadow = true;
+            leftLeg.add(hipCapL, lLegMesh, lBoot);
+            bodyPivot.add(leftLeg);
+
+            rightLeg = new THREE.Group();
+            rightLeg.position.set(0.125, 0.72, 0);
+            const hipCapR = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 10), robeJadeMat);
+            const rLegMesh = new THREE.Mesh(legGeo, robeCreamMat);
+            rLegMesh.castShadow = true;
+            const rBoot = new THREE.Mesh(bootGeo, goldTrimMat);
+            rBoot.castShadow = true;
+            rightLeg.add(hipCapR, rLegMesh, rBoot);
+            bodyPivot.add(rightLeg);
+
+            backSwordGroup = new THREE.Group();
+            backSwordGroup.position.set(0.06, 1.24, 0.29);
+            backSwordGroup.rotation.set(0.18, 0, -0.52);
+            const scabbard = new THREE.Mesh(
+                new THREE.BoxGeometry(0.065, 1.06, 0.032),
+                new THREE.MeshStandardMaterial({ color: 0x6b4c35, roughness: 0.6 })
+            );
+            backSwordGroup.add(scabbard);
+            bodyPivot.add(backSwordGroup);
+
+            // Thanh phi kiếm bay lượn quanh người
+            orbitSwordGroup = new THREE.Group();
+            const oBlade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, 1.18), bladeSharedMat);
+            oBlade.position.set(0, 0, -0.1);
+            oBlade.castShadow = true;
+            const oTip = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.22, 4), bladeSharedMat);
+            oTip.rotation.x = -Math.PI / 2;
+            oTip.rotation.y = Math.PI / 4;
+            oTip.position.set(0, 0, -0.8);
+            const oGuard = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.032, 0.045), goldTrimMat);
+            oGuard.position.set(0, 0, 0.5);
+            const oHilt = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.022, 0.025, 0.2, 8),
+                new THREE.MeshStandardMaterial({ color: 0x2d8a8c, roughness: 0.45 })
+            );
+            oHilt.rotation.x = Math.PI / 2;
+            oHilt.position.set(0, 0, 0.62);
+            orbitSwordGroup.add(oBlade, oTip, oGuard, oHilt);
+            playerGroup.add(orbitSwordGroup);
+
+            // Kiếm cầm tay khi đánh cận chiến + vệt kiếm khí
+            handSwordGroup = new THREE.Group();
+            handSwordGroup.position.set(0, -0.31, -0.04);
+            handSwordGroup.rotation.set(-Math.PI / 2.2, 0, 0);
+            handSwordGroup.visible = false;
+
+            const hBlade = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.22, 0.022), bladeSharedMat);
+            hBlade.position.set(0, -0.62, 0);
+            hBlade.castShadow = true;
+            const hTip = new THREE.Mesh(new THREE.ConeGeometry(0.054, 0.22, 4), bladeSharedMat);
+            hTip.rotation.x = Math.PI;
+            hTip.rotation.y = Math.PI / 4;
+            hTip.position.set(0, -1.34, 0);
+            const hGuard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.036, 0.055), goldTrimMat);
+            hGuard.position.set(0, 0, 0);
+            const hGrip = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.026, 0.03, 0.22, 10),
+                new THREE.MeshStandardMaterial({ color: 0x2d8a8c, roughness: 0.45 })
+            );
+            hGrip.position.set(0, 0.12, 0);
+            handSwordGroup.add(hBlade, hTip, hGuard, hGrip);
+            rightForearm.add(handSwordGroup);
+
+            meleeSlashArc = new THREE.Mesh(
+                new THREE.RingGeometry(1.15, 2.45, 32, 1, -Math.PI * 0.44, Math.PI * 0.88),
+                slashSharedMat
+            );
+            meleeSlashArc.rotation.x = -Math.PI / 2;
+            meleeSlashArc.position.set(0, 1.18, -0.55);
+            meleeSlashArc.visible = false;
+            playerGroup.add(meleeSlashArc);
+
+            // Vòng trận & cột Lôi Kiếp (E)
+            tribulationRingMesh = new THREE.Mesh(
+                new THREE.RingGeometry(1.4, 8.5, 48),
+                tribulationSharedMat
+            );
+            tribulationRingMesh.rotation.x = -Math.PI / 2;
+            tribulationRingMesh.position.set(0, 0.16, 0);
+            tribulationRingMesh.visible = false;
+            playerGroup.add(tribulationRingMesh);
+
+            tribulationBeamMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.45, 1.35, 16, 20, 1, true),
+                new THREE.MeshBasicMaterial({
+                    color: 0x90e0ef,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.42
+                })
+            );
+            tribulationBeamMesh.position.set(0, 8.0, 0);
+            tribulationBeamMesh.visible = false;
+            playerGroup.add(tribulationBeamMesh);
+
+            // Phi kiếm nằm ngang dưới chân khi Ngự Kiếm Phi Hành (F / nút Phi)
+            flyingSwordGroup = new THREE.Group();
+            flyingSwordGroup.position.set(0, 0.06, 0);
+            flyingSwordGroup.visible = false;
+
+            const flyingBlade = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.032, 1.92), bladeSharedMat);
+            flyingBlade.position.set(0, 0, -0.16);
+            flyingBlade.castShadow = true;
+            const flyingTip = new THREE.Mesh(new THREE.ConeGeometry(0.098, 0.34, 4), bladeSharedMat);
+            flyingTip.rotation.x = -Math.PI / 2;
+            flyingTip.rotation.y = Math.PI / 4;
+            flyingTip.position.set(0, 0, -1.28);
+            const flyingGuard = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.055, 0.07), goldTrimMat);
+            flyingGuard.position.set(0, 0, 0.82);
+            const flyingHilt = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.032, 0.036, 0.3, 10),
+                new THREE.MeshStandardMaterial({ color: 0x2d8a8c, roughness: 0.45 })
+            );
+            flyingHilt.rotation.x = Math.PI / 2;
+            flyingHilt.position.set(0, 0, 0.98);
+
+            flyingSwordAura = new THREE.Mesh(
+                new THREE.RingGeometry(0.42, 0.62, 36),
+                new THREE.MeshBasicMaterial({
+                    color: 0x90e0ef,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.38
+                })
+            );
+            flyingSwordAura.rotation.x = -Math.PI / 2;
+            flyingSwordAura.position.set(0, -0.04, 0);
+
+            flyingSwordGroup.add(flyingBlade, flyingTip, flyingGuard, flyingHilt, flyingSwordAura);
+            playerGroup.add(flyingSwordGroup);
+
+            // Phi kiếm tầm xa bay lao tới đâm sinh vật rồi bay về
+            projectileSwordGroup = new THREE.Group();
+            projectileSwordGroup.visible = false;
+
+            const pBlade = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.028, 1.56), bladeSharedMat);
+            pBlade.position.set(0, 0, -0.15);
+            pBlade.castShadow = true;
+            const pTip = new THREE.Mesh(new THREE.ConeGeometry(0.088, 0.28, 4), bladeSharedMat);
+            pTip.rotation.x = -Math.PI / 2;
+            pTip.rotation.y = Math.PI / 4;
+            pTip.position.set(0, 0, -1.06);
+            const pGuard = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.045, 0.06), goldTrimMat);
+            pGuard.position.set(0, 0, 0.66);
+            const pHilt = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.03, 0.034, 0.26, 10),
+                new THREE.MeshStandardMaterial({ color: 0x2d8a8c, roughness: 0.45 })
+            );
+            pHilt.rotation.x = Math.PI / 2;
+            pHilt.position.set(0, 0, 0.82);
+            projectileSwordGroup.add(pBlade, pTip, pGuard, pHilt);
+            scene.add(projectileSwordGroup);
+
+            scene.add(playerGroup);
+        }
+
+        // =========================================================================
+        // SINH VẬT THƯỜNG & BOSS CÓ THANH HP, RỚT LINH THẠCH / ĐAN DƯỢC & HỒI SINH
+        // =========================================================================
+        function createCreatureModel(kind, scale) {
+            const group = new THREE.Group();
+
+            if (kind === 'boss') {
+                const armorMat = new THREE.MeshStandardMaterial({ color: 0x5c2d91, roughness: 0.48, metalness: 0.25, flatShading: true });
+                const coreMat = new THREE.MeshStandardMaterial({ color: 0xc9184a, roughness: 0.55, flatShading: true });
+                const hornMat = new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.3, metalness: 0.65 });
+                const glowMat = new THREE.MeshStandardMaterial({ color: 0xffbe0b, emissive: 0xff5400, emissiveIntensity: 0.55 });
+
+                const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95 * scale, 1), coreMat);
+                body.position.y = 0.92 * scale;
+                body.scale.set(1.15, 0.95, 1.2);
+                body.castShadow = true;
+                group.add(body);
+
+                const shell = new THREE.Mesh(new THREE.DodecahedronGeometry(0.78 * scale, 0), armorMat);
+                shell.position.set(0, 1.42 * scale, 0.08 * scale);
+                shell.scale.set(1.05, 0.62, 1.1);
+                shell.castShadow = true;
+                group.add(shell);
+
+                const crownHorn = new THREE.Mesh(new THREE.ConeGeometry(0.18 * scale, 0.72 * scale, 5), hornMat);
+                crownHorn.position.set(0, 2.05 * scale, -0.25 * scale);
+                crownHorn.rotation.x = -0.25;
+                group.add(crownHorn);
+
+                const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.12 * scale, 0.55 * scale, 5), hornMat);
+                hornL.position.set(-0.42 * scale, 1.55 * scale, -0.68 * scale);
+                hornL.rotation.x = -0.35;
+                const hornR = hornL.clone();
+                hornR.position.x = 0.42 * scale;
+                group.add(hornL, hornR);
+
+                const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.095 * scale, 8, 8), glowMat);
+                eyeL.position.set(-0.32 * scale, 1.02 * scale, -0.96 * scale);
+                const eyeR = eyeL.clone();
+                eyeR.position.x = 0.32 * scale;
+                group.add(eyeL, eyeR);
+            } else if (kind === 'fox') {
+                const furMat = new THREE.MeshStandardMaterial({ color: 0xd97736, roughness: 0.68 });
+                const bellyMat = new THREE.MeshStandardMaterial({ color: 0xf8f1e5, roughness: 0.72 });
+                const darkMat = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.55 });
+
+                const body = new THREE.Mesh(new THREE.BoxGeometry(0.68 * scale, 0.52 * scale, 1.12 * scale), furMat);
+                body.position.y = 0.56 * scale;
+                body.castShadow = true;
+                group.add(body);
+
+                const chest = new THREE.Mesh(new THREE.BoxGeometry(0.56 * scale, 0.42 * scale, 0.42 * scale), bellyMat);
+                chest.position.set(0, 0.52 * scale, -0.42 * scale);
+                group.add(chest);
+
+                const head = new THREE.Mesh(new THREE.BoxGeometry(0.58 * scale, 0.48 * scale, 0.56 * scale), furMat);
+                head.position.set(0, 0.96 * scale, -0.66 * scale);
+                head.castShadow = true;
+                group.add(head);
+
+                const snout = new THREE.Mesh(new THREE.ConeGeometry(0.18 * scale, 0.34 * scale, 4), bellyMat);
+                snout.rotation.x = -Math.PI / 2;
+                snout.rotation.y = Math.PI / 4;
+                snout.position.set(0, 0.9 * scale, -1.04 * scale);
+                group.add(snout);
+
+                const earGeo = new THREE.ConeGeometry(0.13 * scale, 0.32 * scale, 4);
+                const earL = new THREE.Mesh(earGeo, darkMat);
+                earL.position.set(-0.2 * scale, 1.32 * scale, -0.62 * scale);
+                const earR = earL.clone();
+                earR.position.x = 0.2 * scale;
+                group.add(earL, earR);
+
+                const tail = new THREE.Mesh(new THREE.ConeGeometry(0.24 * scale, 0.95 * scale, 6), furMat);
+                tail.rotation.x = Math.PI * 0.36;
+                tail.position.set(0, 0.82 * scale, 0.78 * scale);
+                tail.castShadow = true;
+                group.add(tail);
+
+                const legGeo = new THREE.BoxGeometry(0.15 * scale, 0.36 * scale, 0.15 * scale);
+                const legPositions = [
+                    [-0.22 * scale, 0.18 * scale, -0.36 * scale],
+                    [0.22 * scale, 0.18 * scale, -0.36 * scale],
+                    [-0.22 * scale, 0.18 * scale, 0.36 * scale],
+                    [0.22 * scale, 0.18 * scale, 0.36 * scale]
+                ];
+                legPositions.forEach(([lx, ly, lz]) => {
+                    const leg = new THREE.Mesh(legGeo, darkMat);
+                    leg.position.set(lx, ly, lz);
+                    leg.castShadow = true;
+                    group.add(leg);
+                });
+            } else {
+                const shellMat = new THREE.MeshStandardMaterial({ color: 0x4f772d, roughness: 0.72, flatShading: true });
+                const mossBodyMat = new THREE.MeshStandardMaterial({ color: 0x6a994e, roughness: 0.68, flatShading: true });
+                const hornMat = new THREE.MeshStandardMaterial({ color: 0xe9c46a, roughness: 0.38, metalness: 0.45 });
+                const eyeMat = new THREE.MeshStandardMaterial({ color: 0xff595e, emissive: 0xd62828, emissiveIntensity: 0.4 });
+
+                const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68 * scale, 0), mossBodyMat);
+                body.position.y = 0.62 * scale;
+                body.scale.set(1.05, 0.82, 1.15);
+                body.castShadow = true;
+                group.add(body);
+
+                const carapace = new THREE.Mesh(new THREE.DodecahedronGeometry(0.54 * scale, 0), shellMat);
+                carapace.position.set(0, 0.98 * scale, 0.06 * scale);
+                carapace.scale.set(1.0, 0.56, 1.05);
+                carapace.castShadow = true;
+                group.add(carapace);
+
+                const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.09 * scale, 0.42 * scale, 5), hornMat);
+                hornL.position.set(-0.26 * scale, 1.14 * scale, -0.52 * scale);
+                hornL.rotation.x = -0.35;
+                const hornR = hornL.clone();
+                hornR.position.x = 0.26 * scale;
+                group.add(hornL, hornR);
+
+                const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.07 * scale, 8, 8), eyeMat);
+                eyeL.position.set(-0.22 * scale, 0.72 * scale, -0.66 * scale);
+                const eyeR = eyeL.clone();
+                eyeR.position.x = 0.22 * scale;
+                group.add(eyeL, eyeR);
+            }
+
+            return group;
+        }
+
+        function spawnCreatures() {
+            const overlay = document.getElementById('combat-overlay');
+            const defs = [
+                { id: 1, name: 'Hỏa Hồ Linh Thú', kind: 'fox', isBoss: false, x: -4.8, z: -5.2, maxHp: 100, qiDrop: 20, stoneDrop: 2, scale: 1.05 },
+                { id: 2, name: 'Thạch Giác Thảo Yêu', kind: 'beast', isBoss: false, x: 5.4, z: -5.8, maxHp: 125, qiDrop: 24, stoneDrop: 2, scale: 1.1 },
+                { id: 3, name: 'Linh Hồ Đồng Cỏ', kind: 'fox', isBoss: false, x: -6.2, z: 5.4, maxHp: 105, qiDrop: 20, stoneDrop: 2, scale: 1.0 },
+                { id: 4, name: 'Rêu Yêu Cự Thạch', kind: 'beast', isBoss: false, x: 6.4, z: 5.8, maxHp: 145, qiDrop: 28, stoneDrop: 3, scale: 1.15 },
+                { id: 5, name: 'BOSS Tà Ma Cự Thú', kind: 'boss', isBoss: true, x: 0, z: -11.5, maxHp: 350, qiDrop: 80, stoneDrop: 6, scale: 1.25 }
+            ];
+
+            defs.forEach((d) => {
+                const mesh = createCreatureModel(d.kind, d.scale);
+                mesh.position.set(d.x, GROUND_Y, d.z);
+                scene.add(mesh);
+
+                let hpContainer = null;
+                let hpFill = null;
+                let hpLabel = null;
+
+                if (overlay) {
+                    hpContainer = document.createElement('div');
+                    hpContainer.className = d.isBoss
+                        ? 'fixed -translate-x-1/2 -translate-y-full rounded-xl bg-slate-950/90 border border-amber-300/75 px-2.5 py-1.5 shadow-lg transition-opacity duration-150'
+                        : 'fixed -translate-x-1/2 -translate-y-full rounded-lg bg-slate-950/80 border border-white/25 px-2 py-1 shadow-md transition-opacity duration-150';
+                    hpContainer.style.minWidth = d.isBoss ? '118px' : '88px';
+
+                    const topRow = document.createElement('div');
+                    topRow.className = 'flex items-center justify-between gap-1.5 text-[10px] font-bold text-white leading-none mb-1';
+
+                    const nameSpan = document.createElement('span');
+                    nameSpan.className = d.isBoss
+                        ? 'text-amber-300 truncate max-w-[78px]'
+                        : 'text-amber-200 truncate max-w-[66px]';
+                    nameSpan.textContent = d.name;
+
+                    hpLabel = document.createElement('span');
+                    hpLabel.className = 'font-mono text-emerald-300';
+                    hpLabel.textContent = `${d.maxHp}/${d.maxHp}`;
+
+                    topRow.appendChild(nameSpan);
+                    topRow.appendChild(hpLabel);
+
+                    const barTrack = document.createElement('div');
+                    barTrack.className = 'w-full h-1.5 rounded-full bg-slate-800 overflow-hidden';
+
+                    hpFill = document.createElement('div');
+                    hpFill.className = d.isBoss ? 'h-full bg-rose-400 transition-all duration-150' : 'h-full bg-emerald-400 transition-all duration-150';
+                    hpFill.style.width = '100%';
+
+                    barTrack.appendChild(hpFill);
+                    hpContainer.appendChild(topRow);
+                    hpContainer.appendChild(barTrack);
+                    overlay.appendChild(hpContainer);
+                }
+
+                creatures.push({
+                    id: d.id,
+                    name: d.name,
+                    kind: d.kind,
+                    isBoss: d.isBoss,
+                    homeX: d.x,
+                    homeZ: d.z,
+                    x: d.x,
+                    z: d.z,
+                    yaw: Math.random() * Math.PI * 2,
+                    scale: d.scale,
+                    hp: d.maxHp,
+                    maxHp: d.maxHp,
+                    qiDrop: d.qiDrop,
+                    stoneDrop: d.stoneDrop,
+                    alive: true,
+                    respawnTimer: 0,
+                    hitFlashTimer: 0,
+                    patrolPhase: Math.random() * Math.PI * 2,
+                    mesh,
+                    hpContainer,
+                    hpFill,
+                    hpLabel
+                });
+            });
+        }
+
+        function spawnDamagePopup(worldPos, amount, isRanged) {
+            const overlay = document.getElementById('combat-overlay');
+            if (!overlay || !camera) return;
+
+            const projected = worldPos.clone().project(camera);
+            if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y) || projected.z > 1) return;
+
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            const sx = (projected.x * 0.5 + 0.5) * w;
+            const sy = (-projected.y * 0.5 + 0.5) * h;
+
+            const el = document.createElement('div');
+            el.className = `damage-popup text-sm ${isRanged ? 'text-cyan-300' : 'text-amber-300'}`;
+            el.style.left = `${THREE.MathUtils.clamp(sx, 36, w - 36)}px`;
+            el.style.top = `${THREE.MathUtils.clamp(sy, 36, h - 48)}px`;
+            el.textContent = `-${amount} ${isRanged ? '⚡' : '🗡'}`;
+            overlay.appendChild(el);
+
+            setTimeout(() => {
+                if (el.parentNode) {
+                    el.parentNode.removeChild(el);
+                }
+            }, 890);
+        }
+
+        function getRealmTierByQi(qi) {
+            let idx = 0;
+            for (let i = 0; i < REALM_TIERS.length; i++) {
+                if (qi >= REALM_TIERS[i].minQi) {
+                    idx = i;
+                }
+            }
+            return { index: idx, tier: REALM_TIERS[idx] };
+        }
+
+        function recalculatePlayerMaxHp(healDelta) {
+            const { tier } = getRealmTierByQi(playerState.qiPoints);
+            const tech = TECHNIQUES[playerState.techniqueId] || TECHNIQUES.thanh_tam;
+            const prevMax = playerState.maxHp;
+            playerState.maxHp = 120 + tier.bonusHp + tech.hpBonus;
+            if (healDelta && playerState.maxHp > prevMax) {
+                playerState.hp = Math.min(playerState.maxHp, playerState.hp + (playerState.maxHp - prevMax));
+            } else {
+                playerState.hp = Math.min(playerState.hp, playerState.maxHp);
+            }
+        }
+
+        function checkRealmBreakthrough(silentIfSame) {
+            const { index, tier } = getRealmTierByQi(playerState.qiPoints);
+            recalculatePlayerMaxHp(true);
+
+            if (index > playerState.realmIndex) {
+                playerState.realmIndex = index;
+                playerState.hp = playerState.maxHp;
+                playerState.tribulationTimer = 0.65;
+                saveGameProgress();
+                showToast(`Đột phá cảnh giới: ${tier.name}!`);
+            } else if (!silentIfSame) {
+                playerState.realmIndex = index;
+            }
+        }
+
+        function getCurrentAttackDamage(mode) {
+            const { tier } = getRealmTierByQi(playerState.qiPoints);
+            const art = ARTIFACTS[playerState.artifactId] || ARTIFACTS.thanh_phong;
+            const tech = TECHNIQUES[playerState.techniqueId] || TECHNIQUES.thanh_tam;
+            const buff = playerState.atkBuffTimer > 0 ? playerState.atkBuffValue : 0;
+
+            if (mode === 'ranged') {
+                const rawRanged = (BASE_RANGED_DAMAGE + tier.bonusAtk + art.bonusAtk + buff) * tech.rangedMult;
+                return Math.round(rawRanged);
+            }
+            return Math.round(BASE_MELEE_DAMAGE + tier.bonusAtk + art.bonusAtk + buff + tech.meleeBonus);
+        }
+
+        function findBestRangedTarget() {
+            let bestCreature = null;
+            let bestScore = Infinity;
+
+            const forwardX = -Math.sin(playerState.facingAngle);
+            const forwardZ = -Math.cos(playerState.facingAngle);
+
+            for (let i = 0; i < creatures.length; i++) {
+                const c = creatures[i];
+                if (!c.alive || c.hp <= 0) continue;
+
+                const dx = c.x - playerState.x;
+                const dz = c.z - playerState.z;
+                const dist = Math.hypot(dx, dz);
+                if (dist > RANGED_MAX_RANGE) continue;
+
+                const nx = dist > 0.001 ? dx / dist : forwardX;
+                const nz = dist > 0.001 ? dz / dist : forwardZ;
+                const dot = nx * forwardX + nz * forwardZ;
+                const anglePenalty = dot >= 0 ? (1 - dot) * 5.5 : 12 + (1 - dot) * 4;
+                const score = dist + anglePenalty;
+
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestCreature = c;
+                }
+            }
+            return bestCreature;
+        }
+
+        function applyDamageToCreature(creature, damage, isRanged) {
+            if (!creature || !creature.alive) return;
+
+            const actualDmg = Math.max(1, Math.round(damage));
+            creature.hp = Math.max(0, creature.hp - actualDmg);
+            creature.hitFlashTimer = 0.22;
+
+            const hitWorldPos = new THREE.Vector3(creature.x, 1.45 * creature.scale, creature.z);
+            spawnDamagePopup(hitWorldPos, actualDmg, isRanged);
+
+            if (creature.hp <= 0) {
+                creature.alive = false;
+                creature.respawnTimer = creature.isBoss ? 8.0 : 4.5;
+                creature.mesh.visible = false;
+                playerState.qiPoints += creature.qiDrop;
+                playerState.spiritStones += creature.stoneDrop;
+
+                let extraLootText = '';
+                if (creature.isBoss) {
+                    playerState.pills.heal += 1;
+                    playerState.pills.qi += 1;
+                    extraLootText = ' · +1 Hồi Nguyên Đan · +1 Tụ Linh Đan';
+                } else if (creature.id % 2 === 0) {
+                    playerState.pills.heal += 1;
+                    extraLootText = ' · +1 Hồi Nguyên Đan';
+                }
+
+                checkRealmBreakthrough(false);
+                saveGameProgress();
+                showToast(
+                    `Hạ ${creature.name} (+${creature.qiDrop} Tu vi · +${creature.stoneDrop} Linh thạch${extraLootText})`
+                );
+            }
+            updateCreaturesVisual();
+        }
+
+        function triggerTribulationSkill() {
+            if (playerState.tribulationCooldown > 0) {
+                showToast(`Lôi Kiếp đang hồi (${playerState.tribulationCooldown.toFixed(1)}s)`);
+                return;
+            }
+            if (playerState.isMeditating) {
+                setMeditating(false);
+            }
+
+            const tech = TECHNIQUES[playerState.techniqueId] || TECHNIQUES.thanh_tam;
+            playerState.tribulationTimer = 0.65;
+            playerState.tribulationCooldown = AOE_COOLDOWN_MAX;
+            combatState.slashTimer = 0.36;
+
+            const aoeDmg = Math.round(getCurrentAttackDamage('melee') * 1.7 * tech.aoeMult);
+            let hitAny = false;
+
+            for (let i = 0; i < creatures.length; i++) {
+                const c = creatures[i];
+                if (!c.alive) continue;
+                const dist = Math.hypot(c.x - playerState.x, c.z - playerState.z);
+                if (dist <= AOE_SKILL_RANGE + 0.85 * c.scale) {
+                    applyDamageToCreature(c, aoeDmg, true);
+                    hitAny = true;
+                }
+            }
+
+            showToast(hitAny ? `Lôi Kiếp giáng ${aoeDmg} sát thương diện rộng!` : 'Khai mở trận pháp Lôi Kiếp quanh thân!');
+            updateHud();
+        }
+
+        function toggleAttackMode() {
+            combatState.mode = combatState.mode === 'melee' ? 'ranged' : 'melee';
+            updateHud();
+        }
+
+        function triggerAttack() {
+            if (combatState.slashCooldown > 0) return;
+            if (playerState.isMeditating) {
+                setMeditating(false);
+            }
+
+            if (combatState.mode === 'melee') {
+                combatState.slashTimer = 0.28;
+                combatState.slashCooldown = 0.34;
+
+                const fwdX = -Math.sin(playerState.facingAngle);
+                const fwdZ = -Math.cos(playerState.facingAngle);
+                const dmg = getCurrentAttackDamage('melee');
+
+                for (let i = 0; i < creatures.length; i++) {
+                    const c = creatures[i];
+                    if (!c.alive) continue;
+                    const dx = c.x - playerState.x;
+                    const dz = c.z - playerState.z;
+                    const dist = Math.hypot(dx, dz);
+                    if (dist <= MELEE_RANGE + 0.7 * c.scale) {
+                        const nx = dist > 0.001 ? dx / dist : fwdX;
+                        const nz = dist > 0.001 ? dz / dist : fwdZ;
+                        const dot = nx * fwdX + nz * fwdZ;
+                        if (dot >= -0.15 || dist < 1.35) {
+                            applyDamageToCreature(c, dmg, false);
+                        }
+                    }
+                }
+            } else {
+                if (combatState.projectile.active) return;
+
+                const target = findBestRangedTarget();
+                const startPos = new THREE.Vector3(
+                    playerState.x - Math.sin(playerState.facingAngle) * 0.45,
+                    playerState.y + 1.25,
+                    playerState.z - Math.cos(playerState.facingAngle) * 0.45
+                );
+
+                const aimDir = new THREE.Vector3(
+                    -Math.sin(playerState.facingAngle),
+                    0,
+                    -Math.cos(playerState.facingAngle)
+                );
+
+                if (target) {
+                    const tx = target.x - startPos.x;
+                    const tz = target.z - startPos.z;
+                    const ty = (0.82 * target.scale) - startPos.y;
+                    const len = Math.hypot(tx, ty, tz) || 1;
+                    aimDir.set(tx / len, ty / len, tz / len);
+                    playerState.facingAngle = Math.atan2(-tx, -tz);
+                }
+
+                combatState.slashTimer = 0.42;
+                combatState.slashCooldown = 0.25;
+                combatState.projectile.active = true;
+                combatState.projectile.phase = 'thrust';
+                combatState.projectile.targetId = target ? target.id : -1;
+                combatState.projectile.damage = getCurrentAttackDamage('ranged');
+                combatState.projectile.hitApplied = false;
+                combatState.projectile.pos.copy(startPos);
+                combatState.projectile.dir.copy(aimDir).normalize();
+
+                if (projectileSwordGroup) {
+                    projectileSwordGroup.visible = true;
+                    projectileSwordGroup.position.copy(startPos);
+                    projectileSwordGroup.lookAt(startPos.clone().add(combatState.projectile.dir));
+                }
+            }
+        }
+
+        function updateCombatAndCreatures(dt, elapsed) {
+            if (combatState.slashTimer > 0) {
+                combatState.slashTimer = Math.max(0, combatState.slashTimer - dt);
+            }
+            if (combatState.slashCooldown > 0) {
+                combatState.slashCooldown = Math.max(0, combatState.slashCooldown - dt);
+            }
+            if (playerState.atkBuffTimer > 0) {
+                playerState.atkBuffTimer = Math.max(0, playerState.atkBuffTimer - dt);
+            }
+            if (playerState.tribulationCooldown > 0) {
+                playerState.tribulationCooldown = Math.max(0, playerState.tribulationCooldown - dt);
+            }
+            if (playerState.tribulationTimer > 0) {
+                playerState.tribulationTimer = Math.max(0, playerState.tribulationTimer - dt);
+            }
+
+            const activeTrib = playerState.tribulationTimer > 0;
+            if (tribulationRingMesh) {
+                tribulationRingMesh.visible = activeTrib;
+                if (activeTrib) {
+                    const prog = 1 - playerState.tribulationTimer / 0.65;
+                    tribulationRingMesh.scale.setScalar(0.25 + prog * 0.85);
+                    tribulationRingMesh.rotation.z = elapsed * 5.0;
+                    if (tribulationSharedMat) {
+                        tribulationSharedMat.opacity = (1 - prog) * 0.65;
+                    }
+                }
+            }
+            if (tribulationBeamMesh) {
+                tribulationBeamMesh.visible = activeTrib;
+                if (activeTrib) {
+                    const prog = 1 - playerState.tribulationTimer / 0.65;
+                    tribulationBeamMesh.scale.set(1.2 - prog * 0.5, 1, 1.2 - prog * 0.5);
+                    tribulationBeamMesh.rotation.y = elapsed * 6.5;
+                }
+            }
+
+            if (meleeSlashArc) {
+                const activeSlash = combatState.mode === 'melee' && combatState.slashTimer > 0;
+                meleeSlashArc.visible = activeSlash;
+                if (activeSlash) {
+                    const prog = 1 - combatState.slashTimer / 0.28;
+                    meleeSlashArc.rotation.z = THREE.MathUtils.lerp(-0.55, 0.65, prog);
+                    if (slashSharedMat) {
+                        slashSharedMat.opacity = Math.sin(prog * Math.PI) * 0.75;
+                    }
+                }
+            }
+
+            const proj = combatState.projectile;
+            if (proj.active && projectileSwordGroup) {
+                const handAnchor = new THREE.Vector3(
+                    playerState.x - Math.sin(playerState.facingAngle) * 0.42,
+                    playerState.y + 1.28,
+                    playerState.z - Math.cos(playerState.facingAngle) * 0.42
+                );
+
+                if (proj.phase === 'thrust') {
+                    const targetCreature = creatures.find((c) => c.id === proj.targetId && c.alive);
+                    if (targetCreature) {
+                        const aimVec = new THREE.Vector3(
+                            targetCreature.x - proj.pos.x,
+                            0.78 * targetCreature.scale - proj.pos.y,
+                            targetCreature.z - proj.pos.z
+                        );
+                        const distToTarget = aimVec.length();
+                        if (distToTarget > 0.001) {
+                            proj.dir.lerp(aimVec.clone().normalize(), Math.min(1, 14 * dt)).normalize();
+                        }
+                        if (!proj.hitApplied && distToTarget <= 1.42 * targetCreature.scale) {
+                            proj.hitApplied = true;
+                            applyDamageToCreature(targetCreature, proj.damage, true);
+                            proj.phase = 'return';
+                        }
+                    }
+
+                    proj.pos.addScaledVector(proj.dir, proj.speed * dt);
+                    projectileSwordGroup.position.copy(proj.pos);
+                    projectileSwordGroup.lookAt(proj.pos.clone().add(proj.dir));
+                    projectileSwordGroup.rotation.z += elapsed * 14;
+
+                    if (proj.pos.distanceTo(handAnchor) >= RANGED_MAX_RANGE) {
+                        proj.phase = 'return';
+                    }
+                } else if (proj.phase === 'return') {
+                    const toHand = handAnchor.clone().sub(proj.pos);
+                    const distHand = toHand.length();
+                    if (distHand <= 0.75) {
+                        proj.active = false;
+                        proj.phase = 'idle';
+                        projectileSwordGroup.visible = false;
+                    } else {
+                        toHand.normalize();
+                        proj.pos.addScaledVector(toHand, proj.speed * 1.15 * dt);
+                        projectileSwordGroup.position.copy(proj.pos);
+                        projectileSwordGroup.lookAt(handAnchor);
+                    }
+                }
+            }
+
+            for (let i = 0; i < creatures.length; i++) {
+                const c = creatures[i];
+                if (!c.alive) {
+                    c.respawnTimer -= dt;
+                    if (c.respawnTimer <= 0) {
+                        c.alive = true;
+                        c.hp = c.maxHp;
+                        c.x = c.homeX;
+                        c.z = c.homeZ;
+                        c.mesh.visible = true;
+                        c.mesh.position.set(c.x, GROUND_Y, c.z);
+                    }
+                    continue;
+                }
+
+                c.patrolPhase += dt * (c.isBoss ? 0.75 : 1.1);
+                const radius = c.isBoss ? 2.2 : 1.5;
+                const nextX = c.homeX + Math.cos(c.patrolPhase) * radius;
+                const nextZ = c.homeZ + Math.sin(c.patrolPhase * 0.85) * radius;
+                const vx = nextX - c.x;
+                const vz = nextZ - c.z;
+                if (Math.hypot(vx, vz) > 0.001) {
+                    c.yaw = Math.atan2(-vx, -vz);
+                }
+                c.x = nextX;
+                c.z = nextZ;
+
+                if (c.hitFlashTimer > 0) {
+                    c.hitFlashTimer = Math.max(0, c.hitFlashTimer - dt);
+                }
+
+                const hop = Math.abs(Math.sin(elapsed * (c.isBoss ? 2.6 : 4.2) + c.id)) * 0.08 * c.scale;
+                const recoil = c.hitFlashTimer > 0 ? Math.sin((c.hitFlashTimer / 0.22) * Math.PI) * 0.16 : 0;
+                c.mesh.position.set(c.x, GROUND_Y + hop, c.z);
+                c.mesh.rotation.y = c.yaw;
+                c.mesh.rotation.x = -recoil;
+            }
+
+            updateCreaturesVisual();
+        }
+
+        function updateCreaturesVisual() {
+            if (!camera) return;
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+
+            for (let i = 0; i < creatures.length; i++) {
+                const c = creatures[i];
+                if (!c.hpContainer) continue;
+
+                if (!c.alive || c.hp <= 0) {
+                    c.hpContainer.style.opacity = '0';
+                    continue;
+                }
+
+                const headWorld = new THREE.Vector3(c.x, (c.isBoss ? 2.38 : 1.52) * c.scale, c.z);
+                const projected = headWorld.project(camera);
+                if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y) || projected.z > 1) {
+                    c.hpContainer.style.opacity = '0';
+                    continue;
+                }
+
+                const sx = (projected.x * 0.5 + 0.5) * w;
+                const sy = (-projected.y * 0.5 + 0.5) * h;
+
+                c.hpContainer.style.opacity = '1';
+                c.hpContainer.style.left = `${THREE.MathUtils.clamp(sx, 58, w - 58)}px`;
+                c.hpContainer.style.top = `${THREE.MathUtils.clamp(sy, 24, h - 120)}px`;
+
+                const pct = Math.max(0, Math.min(100, (c.hp / c.maxHp) * 100));
+                if (c.hpFill) {
+                    c.hpFill.style.width = `${pct}%`;
+                    if (c.isBoss) {
+                        c.hpFill.className = 'h-full bg-rose-400 transition-all duration-150';
+                    } else {
+                        c.hpFill.className = pct > 50
+                            ? 'h-full bg-emerald-400 transition-all duration-150'
+                            : pct > 25
+                                ? 'h-full bg-amber-400 transition-all duration-150'
+                                : 'h-full bg-rose-500 transition-all duration-150';
+                    }
+                }
+                if (c.hpLabel) {
+                    c.hpLabel.textContent = `${c.hp}/${c.maxHp}`;
+                }
+            }
+        }
+
+        // =========================================================================
+        // ĐIỀU KHIỂN TU LUYỆN (R), NGỰ KIẾM PHI HÀNH (F) & CAMERA AN TOÀN
+        // =========================================================================
+        function setMeditating(active) {
+            playerState.isMeditating = Boolean(active);
+            if (playerState.isMeditating) {
+                playerState.isFlying = false;
+                clearAllMoveInputs();
+            } else {
+                saveGameProgress();
+            }
+            updateHud();
+        }
+
+        function toggleMeditate() {
+            setMeditating(!playerState.isMeditating);
+        }
+
+        function setSwordFlight(active) {
+            const nextFlying = Boolean(active);
+            if (playerState.isFlying === nextFlying) return;
+            playerState.isFlying = nextFlying;
+            playerState.jumpPhase = 1.0;
+            if (playerState.isFlying && playerState.isMeditating) {
+                playerState.isMeditating = false;
+            }
+            updateHud();
+        }
+
+        function toggleSwordFlight() {
+            setSwordFlight(!playerState.isFlying);
+        }
+
+        function setMoveDirection(dir, isDown) {
+            if (!(dir in moveInput)) return;
+            if (isDown && playerState.isMeditating) {
+                setMeditating(false);
+            }
+            moveInput[dir] = isDown;
+        }
+
+        function clearAllMoveInputs() {
+            moveInput.up = false;
+            moveInput.down = false;
+            moveInput.left = false;
+            moveInput.right = false;
+        }
+
+        function resetCameraBack() {
+            camState.yaw = DEFAULT_CAM.yaw;
+            camState.pitch = DEFAULT_CAM.pitch;
+            camState.distance = DEFAULT_CAM.distance;
+            camState.targetYaw = DEFAULT_CAM.yaw;
+            camState.targetPitch = DEFAULT_CAM.pitch;
+            camState.targetDistance = DEFAULT_CAM.distance;
+            camState.lookTarget.set(playerState.x, playerState.y + 1.05, playerState.z);
+            updateCamera(0.016);
+        }
+
+        function isCameraStateValid() {
+            return (
+                Number.isFinite(camState.yaw) &&
+                Number.isFinite(camState.pitch) &&
+                Number.isFinite(camState.distance) &&
+                Number.isFinite(camState.targetYaw) &&
+                Number.isFinite(camState.targetPitch) &&
+                Number.isFinite(camState.targetDistance) &&
+                Number.isFinite(camState.lookTarget.x) &&
+                Number.isFinite(camState.lookTarget.y) &&
+                Number.isFinite(camState.lookTarget.z)
+            );
+        }
+
+        function computeCameraPosition(yaw, pitch, distance, targetVec) {
+            const safePitch = THREE.MathUtils.clamp(pitch, -0.15, 1.15);
+            const safeDist = THREE.MathUtils.clamp(distance, 2.8, 16.0);
+
+            const horiz = Math.cos(safePitch) * safeDist;
+            const vert = Math.sin(safePitch) * safeDist + 1.15;
+
+            const px = targetVec.x + Math.sin(yaw) * horiz;
+            const pz = targetVec.z + Math.cos(yaw) * horiz;
+            const py = Math.max(GROUND_Y + 0.85, targetVec.y + vert);
+
+            return new THREE.Vector3(px, py, pz);
+        }
+
+        function updateCamera(dt) {
+            if (!camera) return;
+
+            if (!isCameraStateValid()) {
+                resetCameraBack();
+                return;
+            }
+
+            const safeDt = Math.max(0.001, Math.min(dt || 0.016, 0.1));
+            const factor = 1 - Math.exp(-10 * safeDt);
+
+            camState.yaw += (camState.targetYaw - camState.yaw) * factor;
+            camState.pitch = THREE.MathUtils.clamp(
+                camState.pitch + (camState.targetPitch - camState.pitch) * factor,
+                -0.15,
+                1.15
+            );
+            camState.distance = THREE.MathUtils.clamp(
+                camState.distance + (camState.targetDistance - camState.distance) * factor,
+                2.8,
+                16.0
+            );
+
+            const desiredHeight = THREE.MathUtils.lerp(
+                THREE.MathUtils.lerp(1.05, 0.85, playerState.meditateBlend),
+                1.15,
+                playerState.flightBlend
+            );
+            const desiredLook = new THREE.Vector3(playerState.x, playerState.y + desiredHeight, playerState.z);
+            camState.lookTarget.lerp(desiredLook, factor);
+
+            const desiredPos = computeCameraPosition(
+                camState.yaw,
+                camState.pitch,
+                camState.distance,
+                camState.lookTarget
+            );
+            camera.position.lerp(desiredPos, factor);
+
+            if (
+                !Number.isFinite(camera.position.x) ||
+                !Number.isFinite(camera.position.y) ||
+                !Number.isFinite(camera.position.z) ||
+                camera.position.distanceTo(camState.lookTarget) > 60
+            ) {
+                camera.position.copy(desiredPos);
+            }
+
+            if (camera.position.y < GROUND_Y + 0.85) {
+                camera.position.y = GROUND_Y + 0.85;
+            }
+            camera.lookAt(camState.lookTarget);
+        }
+
+        // =========================================================================
+        // CẬP NHẬT CHUYỂN ĐỘNG NHÂN VẬT, KIẾM BAY & TÍCH LŨY TU VI
+        // =========================================================================
+        function updateCharacter(dt, elapsed) {
+            if (!playerGroup) return;
+
+            let forward = 0;
+            let right = 0;
+            if (!playerState.isMeditating) {
+                if (moveInput.up) forward += 1;
+                if (moveInput.down) forward -= 1;
+                if (moveInput.right) right += 1;
+                if (moveInput.left) right -= 1;
+            }
+
+            const hasMove = forward !== 0 || right !== 0;
+
+            if (hasMove) {
+                const fwdX = -Math.sin(camState.yaw);
+                const fwdZ = -Math.cos(camState.yaw);
+                const rgtX = Math.cos(camState.yaw);
+                const rgtZ = -Math.sin(camState.yaw);
+
+                let vx = fwdX * forward + rgtX * right;
+                let vz = fwdZ * forward + rgtZ * right;
+                const mag = Math.hypot(vx, vz) || 1;
+                vx /= mag;
+                vz /= mag;
+
+                const speed = playerState.isFlying ? FLIGHT_SPEED : MOVE_SPEED;
+                playerState.x = THREE.MathUtils.clamp(playerState.x + vx * speed * dt, -MOVE_BOUND, MOVE_BOUND);
+                playerState.z = THREE.MathUtils.clamp(playerState.z + vz * speed * dt, -MOVE_BOUND, MOVE_BOUND);
+
+                const desiredYaw = Math.atan2(-vx, -vz);
+                let diff = desiredYaw - playerState.facingAngle;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                playerState.facingAngle += diff * Math.min(1, 12 * dt);
+
+                playerState.isMoving = true;
+                playerState.walkPhase += dt * (playerState.isFlying ? 7.5 : 11);
+            } else {
+                playerState.isMoving = false;
+                playerState.walkPhase *= Math.exp(-8 * dt);
+            }
+
+            const targetMedBlend = playerState.isMeditating ? 1 : 0;
+            playerState.meditateBlend += (targetMedBlend - playerState.meditateBlend) * Math.min(1, 8 * dt);
+            const m = playerState.meditateBlend;
+
+            const targetFlightBlend = playerState.isFlying ? 1 : 0;
+            playerState.flightBlend += (targetFlightBlend - playerState.flightBlend) * Math.min(1, 7.5 * dt);
+            const f = playerState.flightBlend;
+
+            if (playerState.jumpPhase > 0) {
+                playerState.jumpPhase = Math.max(0, playerState.jumpPhase - dt * 2.1);
+            }
+            const hopArc = Math.sin(playerState.jumpPhase * Math.PI) * 0.85;
+            const glideWave = Math.sin(elapsed * 2.6) * 0.14 * f;
+            const baseAlt = THREE.MathUtils.lerp(GROUND_Y, FLIGHT_ALTITUDE, f);
+            playerState.y = Math.max(GROUND_Y, baseAlt + hopArc + glideWave);
+
+            if (playerState.isMeditating) {
+                const tech = TECHNIQUES[playerState.techniqueId] || TECHNIQUES.thanh_tam;
+                playerState.qiAccumulator += dt * BASE_QI_PER_SEC * tech.qiMult;
+                if (playerState.qiAccumulator >= 1) {
+                    const gained = Math.floor(playerState.qiAccumulator);
+                    playerState.qiPoints += gained;
+                    playerState.qiAccumulator -= gained;
+                    playerState.hp = Math.min(playerState.maxHp, playerState.hp + Math.max(1, Math.floor(gained / 3)));
+                    checkRealmBreakthrough(false);
+                }
+            }
+
+            playerGroup.position.set(playerState.x, playerState.y, playerState.z);
+            playerGroup.rotation.y = playerState.facingAngle;
+
+            const isMeleeSwinging = combatState.mode === 'melee' && combatState.slashTimer > 0;
+            const isRangedPointing = combatState.mode === 'ranged' && combatState.slashTimer > 0;
+
+            if (backSwordGroup) {
+                backSwordGroup.visible = false;
+            }
+            if (orbitSwordGroup) {
+                const showOrbit = f < 0.35 && !isMeleeSwinging && !combatState.projectile.active;
+                orbitSwordGroup.visible = showOrbit;
+                if (showOrbit) {
+                    const orbitAngle = elapsed * 2.1;
+                    orbitSwordGroup.position.set(
+                        Math.cos(orbitAngle) * 1.15,
+                        1.18 + Math.sin(elapsed * 3.0) * 0.12,
+                        Math.sin(orbitAngle) * 1.15
+                    );
+                    orbitSwordGroup.rotation.y = -orbitAngle + Math.PI / 2;
+                    orbitSwordGroup.rotation.x = -0.18;
+                }
+            }
+            if (handSwordGroup) {
+                handSwordGroup.visible = isMeleeSwinging;
+            }
+            if (flyingSwordGroup) {
+                flyingSwordGroup.visible = f > 0.05;
+                flyingSwordGroup.scale.setScalar(Math.max(0.01, f));
+                flyingSwordGroup.position.y = THREE.MathUtils.lerp(-0.35, 0.08, f) + Math.sin(elapsed * 3.4) * 0.04 * f;
+                flyingSwordGroup.rotation.x = playerState.isMoving ? -0.06 * f : 0;
+                flyingSwordGroup.rotation.z = playerState.isMoving && right !== 0 ? -right * 0.08 * f : 0;
+            }
+            if (flyingSwordAura) {
+                flyingSwordAura.rotation.z = elapsed * 1.4;
+                flyingSwordAura.scale.setScalar(0.95 + Math.sin(elapsed * 4.0) * 0.08);
+            }
+
+            if (cushionGroup) {
+                cushionGroup.visible = m > 0.04 && f < 0.25;
+                cushionGroup.scale.setScalar(Math.max(0.01, m));
+            }
+            if (qiRingInner) {
+                qiRingInner.rotation.z = elapsed * 0.75;
+                qiRingInner.scale.setScalar(1 + Math.sin(elapsed * 3.0) * 0.05);
+            }
+            if (qiRingOuter) {
+                qiRingOuter.rotation.z = -elapsed * 0.45;
+            }
+            if (qiOrbsGroup && playerState.isMeditating) {
+                qiOrbsGroup.children.forEach((orb, idx) => {
+                    const ang = orb.userData.baseAngle + elapsed * 1.45;
+                    const rad = orb.userData.radius;
+                    const yPos = orb.userData.height + Math.sin(elapsed * 2.4 + idx) * 0.14;
+                    orb.position.set(Math.cos(ang) * rad, yPos, Math.sin(ang) * rad);
+                });
+            }
+
+            const stride = playerState.isMoving && f < 0.5 ? Math.sin(playerState.walkPhase) * 0.65 * (1 - m) : 0;
+            const flightFrontLegX = -0.26 * f;
+            const flightBackLegX = 0.22 * f;
+
+            if (leftLeg) {
+                leftLeg.rotation.x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(stride, -1.28, m), flightFrontLegX, f);
+                leftLeg.rotation.y = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0, -0.58, m), 0.12 * f, f);
+                leftLeg.rotation.z = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0, -0.35, m), -0.06 * f, f);
+                leftLeg.position.y = 0.72;
+            }
+            if (rightLeg) {
+                rightLeg.rotation.x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(-stride, -1.28, m), flightBackLegX, f);
+                rightLeg.rotation.y = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0, 0.58, m), -0.12 * f, f);
+                rightLeg.rotation.z = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0, 0.35, m), 0.06 * f, f);
+                rightLeg.position.y = 0.72;
+            }
+
+            const standLeftArmX = -stride * 0.65 + 0.06;
+            const standRightArmX = stride * 0.65 - 0.1;
+
+            if (leftUpperArm) {
+                leftUpperArm.rotation.x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(standLeftArmX, -0.75, m), -0.24 * f, f);
+                leftUpperArm.rotation.z = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0, -0.36, m), -0.46 * f, f);
+            }
+            if (leftForearm) {
+                leftForearm.rotation.x = THREE.MathUtils.lerp(-0.14, -0.42, m);
+            }
+
+            if (rightUpperArm) {
+                let armX = THREE.MathUtils.lerp(THREE.MathUtils.lerp(standRightArmX, -0.75, m), -0.18 * f, f);
+                let armZ = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0, 0.36, m), 0.48 * f, f);
+
+                if (isMeleeSwinging) {
+                    const swingProg = 1 - combatState.slashTimer / 0.28;
+                    armX = THREE.MathUtils.lerp(-1.5, -0.25, swingProg);
+                    armZ = THREE.MathUtils.lerp(-0.5, 0.6, swingProg);
+                } else if (isRangedPointing) {
+                    armX = -1.28;
+                    armZ = 0.04;
+                }
+
+                rightUpperArm.rotation.x = armX;
+                rightUpperArm.rotation.z = armZ;
+            }
+            if (rightForearm) {
+                if (isRangedPointing) {
+                    rightForearm.rotation.x = -0.18;
+                } else if (isMeleeSwinging) {
+                    rightForearm.rotation.x = -0.32;
+                } else {
+                    rightForearm.rotation.x = THREE.MathUtils.lerp(-0.14, -0.42, m);
+                }
+            }
+
+            if (bodyPivot) {
+                const bob = playerState.isMoving && f < 0.5 ? Math.abs(Math.cos(playerState.walkPhase)) * 0.055 * (1 - m) : 0;
+                const breath = Math.sin(elapsed * (playerState.isMeditating ? 2.8 : 2.2)) * 0.025;
+                const flightBob = Math.sin(elapsed * 3.2) * 0.03 * f;
+                const twistSlash = isMeleeSwinging ? Math.sin((1 - combatState.slashTimer / 0.28) * Math.PI) * -0.35 : 0;
+                bodyPivot.position.y = THREE.MathUtils.lerp(-0.44 * m, 0.14, f) + bob + breath + flightBob;
+                bodyPivot.rotation.x = THREE.MathUtils.lerp(0, playerState.isMoving ? -0.18 : -0.06, f);
+                bodyPivot.rotation.y = twistSlash;
+            }
+
+            if (frontApron) {
+                frontApron.rotation.x = -0.14 - (playerState.isMoving ? 0.18 : 0.05) * (1 - m) - 0.14 * f;
+            }
+
+            if (backCoat) {
+                const swingBack = playerState.isMoving
+                    ? 0.34 + Math.sin(elapsed * 11.5) * 0.08
+                    : 0.14 + Math.sin(elapsed * 2.4) * 0.03;
+                backCoat.rotation.x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(swingBack, 0.26, m), 0.42, f);
+            }
+
+            if (silkRibbonLeft && silkRibbonRight) {
+                const wave = Math.sin(elapsed * (f > 0.5 ? 8.5 : 5.0)) * (playerState.isMoving || f > 0.5 ? 0.26 : 0.08);
+                silkRibbonLeft.rotation.x = 0.22 + 0.3 * f + wave;
+                silkRibbonRight.rotation.x = 0.22 + 0.3 * f - wave * 0.85;
+            }
+        }
+
+        function updateHud() {
+            const realmEl = document.getElementById('realm-text');
+            const hpEl = document.getElementById('hp-text');
+            const hpBarEl = document.getElementById('hp-bar');
+            const qiProgEl = document.getElementById('qi-progress-text');
+            const qiBarEl = document.getElementById('qi-bar');
+            const stoneEl = document.getElementById('spirit-stone-text');
+            const mindsetEl = document.getElementById('mindset-text');
+            const atkEl = document.getElementById('atk-text');
+            const modeBadgeEl = document.getElementById('mode-badge');
+            const statusEl = document.getElementById('status-text');
+            const medBtn = document.getElementById('btn-meditate');
+            const medDot = document.getElementById('meditate-dot');
+            const flyActionBtn = document.getElementById('btn-fly-action');
+            const flyCenterBtn = document.getElementById('btn-fly-center');
+            const atkBtnSub = document.getElementById('attack-btn-sub');
+            const atkBtnIcon = document.getElementById('attack-btn-icon');
+            const switchLabel = document.getElementById('mode-switch-label');
+            const skillBtnLabel = document.getElementById('skill-btn-label');
+
+            const isRanged = combatState.mode === 'ranged';
+            const { index, tier } = getRealmTierByQi(playerState.qiPoints);
+            const nextTier = REALM_TIERS[index + 1] || null;
+
+            if (realmEl) {
+                realmEl.textContent = tier.name;
+            }
+            if (mindsetEl) {
+                mindsetEl.textContent = tier.mindset;
+            }
+            if (hpEl) {
+                hpEl.textContent = `${playerState.hp}/${playerState.maxHp}`;
+            }
+            if (hpBarEl) {
+                const hpPct = Math.max(0, Math.min(100, (playerState.hp / Math.max(1, playerState.maxHp)) * 100));
+                hpBarEl.style.width = `${hpPct}%`;
+            }
+
+            if (qiProgEl && qiBarEl) {
+                if (nextTier) {
+                    const span = Math.max(1, nextTier.minQi - tier.minQi);
+                    const cur = Math.max(0, playerState.qiPoints - tier.minQi);
+                    const pct = Math.max(0, Math.min(100, (cur / span) * 100));
+                    qiProgEl.textContent = `${playerState.qiPoints} / ${nextTier.minQi}`;
+                    qiBarEl.style.width = `${pct}%`;
+                } else {
+                    qiProgEl.textContent = `${playerState.qiPoints} (Đỉnh)`;
+                    qiBarEl.style.width = '100%';
+                }
+            }
+
+            if (stoneEl) {
+                stoneEl.textContent = String(playerState.spiritStones);
+            }
+            if (atkEl) {
+                atkEl.textContent = String(getCurrentAttackDamage(combatState.mode));
+            }
+            if (modeBadgeEl) {
+                modeBadgeEl.textContent = isRanged ? 'Tầm xa' : 'Cận chiến';
+                modeBadgeEl.className = isRanged ? 'font-semibold text-cyan-200' : 'font-semibold text-rose-200';
+            }
+            if (atkBtnSub) {
+                atkBtnSub.textContent = isRanged ? 'Tầm xa' : 'Cận chiến';
+            }
+            if (atkBtnIcon) {
+                atkBtnIcon.textContent = isRanged ? '☝' : '🗡';
+            }
+            if (switchLabel) {
+                switchLabel.textContent = isRanged ? 'Cận' : 'Xa';
+            }
+            if (skillBtnLabel) {
+                skillBtnLabel.textContent = playerState.tribulationCooldown > 0
+                    ? `E · ${playerState.tribulationCooldown.toFixed(1)}s`
+                    : 'E · Lôi Kiếp';
+            }
+
+            const cntHeal = document.getElementById('cnt-heal');
+            const cntAtk = document.getElementById('cnt-atk');
+            const cntQi = document.getElementById('cnt-qi');
+            if (cntHeal) cntHeal.textContent = String(playerState.pills.heal);
+            if (cntAtk) cntAtk.textContent = String(playerState.pills.atk);
+            if (cntQi) cntQi.textContent = String(playerState.pills.qi);
+
+            Object.keys(ARTIFACTS).forEach((key) => {
+                const btn = document.getElementById(`art-btn-${key}`);
+                if (!btn) return;
+                const active = playerState.artifactId === key;
+                btn.className = active
+                    ? 'w-full flex items-center justify-between rounded-xl bg-cyan-950/75 border border-cyan-300/65 p-2 text-left transition'
+                    : 'w-full flex items-center justify-between rounded-xl bg-white/5 border border-white/10 p-2 text-left hover:bg-white/10 transition';
+                const tag = btn.lastElementChild;
+                if (tag) {
+                    tag.textContent = active ? 'Đang dùng' : 'Trang bị';
+                    tag.className = active ? 'text-[10px] font-bold text-cyan-200' : 'text-[10px] font-semibold text-slate-300';
+                }
+            });
+
+            Object.keys(TECHNIQUES).forEach((key) => {
+                const btn = document.getElementById(`tech-btn-${key}`);
+                if (!btn) return;
+                const active = playerState.techniqueId === key;
+                btn.className = active
+                    ? 'w-full flex items-center justify-between rounded-xl bg-teal-950/75 border border-teal-300/65 p-2 text-left transition'
+                    : 'w-full flex items-center justify-between rounded-xl bg-white/5 border border-white/10 p-2 text-left hover:bg-white/10 transition';
+                const tag = btn.lastElementChild;
+                if (tag) {
+                    tag.textContent = active ? 'Đang tu' : 'Chọn';
+                    tag.className = active ? 'text-[10px] font-bold text-teal-200' : 'text-[10px] font-semibold text-slate-300';
+                }
+            });
+
+            if (statusEl) {
+                if (playerState.isMeditating) {
+                    statusEl.textContent = 'Tọa thiền tụ khí';
+                    statusEl.className = 'font-medium text-cyan-200';
+                } else if (playerState.isFlying) {
+                    statusEl.textContent = playerState.isMoving ? 'Ngự kiếm lướt gió' : 'Ngự kiếm phi hành';
+                    statusEl.className = 'font-medium text-sky-200';
+                } else {
+                    statusEl.textContent = playerState.isMoving ? 'Đang đi' : 'Đứng nghỉ';
+                    statusEl.className = 'font-medium text-emerald-200';
+                }
+            }
+            if (medBtn) {
+                medBtn.className = playerState.isMeditating
+                    ? 'pointer-events-auto rounded-xl bg-cyan-600/85 hover:bg-cyan-500/90 border border-cyan-200 backdrop-blur-md px-3 py-2 text-xs font-semibold text-white shadow-lg transition flex items-center gap-1.5'
+                    : 'pointer-events-auto rounded-xl bg-slate-900/80 hover:bg-cyan-900/85 border border-cyan-300/40 backdrop-blur-md px-3 py-2 text-xs font-semibold text-cyan-200 shadow-lg transition flex items-center gap-1.5';
+            }
+            if (medDot) {
+                medDot.className = playerState.isMeditating
+                    ? 'w-2 h-2 rounded-full bg-white animate-ping'
+                    : 'w-2 h-2 rounded-full bg-cyan-300';
+            }
+            if (flyActionBtn) {
+                flyActionBtn.className = playerState.isFlying
+                    ? 'pointer-events-auto rounded-xl bg-sky-600/90 hover:bg-sky-500/95 border border-sky-200 backdrop-blur-md px-3 py-2 text-xs font-semibold text-white shadow-lg transition flex items-center gap-1'
+                    : 'pointer-events-auto rounded-xl bg-slate-900/80 hover:bg-sky-900/85 border border-sky-300/40 backdrop-blur-md px-3 py-2 text-xs font-semibold text-sky-200 shadow-lg transition flex items-center gap-1';
+            }
+            if (flyCenterBtn) {
+                flyCenterBtn.className = playerState.isFlying
+                    ? 'w-10 h-10 rounded-lg bg-sky-500/75 hover:bg-sky-400/85 active:scale-95 border border-sky-100 flex flex-col items-center justify-center leading-none text-white transition shadow-md'
+                    : 'w-10 h-10 rounded-lg bg-sky-500/30 hover:bg-sky-400/50 active:scale-95 border border-sky-200/50 flex flex-col items-center justify-center leading-none text-white transition shadow-sm';
+            }
+        }
+
+        // =========================================================================
+        // KHỞI TẠO SCENE, ÁNH SÁNG, VÒNG LẶP RENDER & SỰ KIỆN
+        // =========================================================================
+        function initScene() {
+            const container = document.getElementById('scene-container');
+            if (!container) return;
+
+            if (typeof THREE === 'undefined') {
+                showFallbackError('Không thể tải thư viện Three.js từ CDN. Vui lòng kiểm tra kết nối mạng và tải lại trang.');
+                return;
+            }
+
+            if (!isWebGLAvailable()) {
+                showFallbackError('Thiết bị hoặc trình duyệt hiện tại không bật hoặc không hỗ trợ WebGL 3D.');
+                return;
+            }
+
+            try {
+                loadGameProgress();
+
+                const width = Math.max(container.clientWidth || window.innerWidth, 1);
+                const height = Math.max(container.clientHeight || window.innerHeight, 1);
+
+                scene = new THREE.Scene();
+                scene.background = new THREE.Color(0x7bb5d8);
+                scene.fog = new THREE.FogExp2(0x7bb5d8, 0.014);
+
+                camera = new THREE.PerspectiveCamera(52, width / height, 0.1, 260);
+
+                renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                renderer.setSize(width, height);
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                renderer.toneMapping = THREE.ACESFilmicToneMapping;
+                renderer.toneMappingExposure = 0.95;
+
+                container.innerHTML = '';
+                container.appendChild(renderer.domElement);
+                syncRendererSize();
+
+                const ambientLight = new THREE.AmbientLight(0xdff2ff, 0.45);
+                scene.add(ambientLight);
+
+                const hemiLight = new THREE.HemisphereLight(0xdff3ff, 0x245929, 0.85);
+                hemiLight.position.set(0, 40, 0);
+                scene.add(hemiLight);
+
+                const sunLight = new THREE.DirectionalLight(0xfff6e5, 1.15);
+                sunLight.position.set(18, 28, 16);
+                sunLight.castShadow = true;
+                sunLight.shadow.mapSize.width = 1024;
+                sunLight.shadow.mapSize.height = 1024;
+                sunLight.shadow.camera.near = 2;
+                sunLight.shadow.camera.far = 90;
+                const d = 28;
+                sunLight.shadow.camera.left = -d;
+                sunLight.shadow.camera.right = d;
+                sunLight.shadow.camera.top = d;
+                sunLight.shadow.camera.bottom = -d;
+                sunLight.shadow.bias = -0.0005;
+                scene.add(sunLight);
+
+                buildGrasslandEnvironment();
+                buildCharacter();
+                spawnCreatures();
+
+                clock = new THREE.Clock();
+                updateCharacter(0.016, 0);
+                updateCamera(0.016);
+                updateCreaturesVisual();
+                updateHud();
+                bindAllEvents(container);
+
+                if (animationFrameId) {
+                    cancelAnimationFrame(animationFrameId);
+                }
+                animate();
+            } catch (err) {
+                showFallbackError('Đã xảy ra lỗi khi khởi tạo cảnh 3D: ' + (err && err.message ? err.message : 'Lỗi không xác định'));
+            }
+        }
+
+        function animate() {
+            animationFrameId = requestAnimationFrame(animate);
+            if (!clock || !renderer || !scene || !camera) return;
+
+            try {
+                const rawDelta = clock.getDelta();
+                const dt = Number.isFinite(rawDelta) ? Math.min(Math.max(rawDelta, 0.001), 0.05) : 0.016;
+                const elapsed = Number.isFinite(clock.elapsedTime) ? clock.elapsedTime : 0;
+
+                if (pondWaterMesh && pondWaterMesh.material) {
+                    pondWaterMesh.material.emissiveIntensity = 0.16 + Math.sin(elapsed * 2.2) * 0.05;
+                }
+                for (let i = 0; i < lanternLights.length; i++) {
+                    const mat = lanternLights[i].material;
+                    if (mat) {
+                        mat.emissiveIntensity = 0.68 + Math.sin(elapsed * 3.1 + i * 1.4) * 0.14;
+                    }
+                }
+
+                updateCharacter(dt, elapsed);
+                updateCombatAndCreatures(dt, elapsed);
+                updateCamera(dt);
+                updateHud();
+
+                renderer.render(scene, camera);
+            } catch (_) {
+                resetCameraBack();
+            }
+        }
+
+        function releaseCameraDrag(container) {
+            if (
+                container &&
+                camState.activePointerId !== null &&
+                container.hasPointerCapture &&
+                container.hasPointerCapture(camState.activePointerId)
+            ) {
+                try {
+                    container.releasePointerCapture(camState.activePointerId);
+                } catch (_) {}
+            }
+            camState.isDragging = false;
+            camState.activePointerId = null;
+        }
+
+        function bindAllEvents(container) {
+            const dpadButtons = document.querySelectorAll('.dpad-btn[data-move-dir]');
+            dpadButtons.forEach((btn) => {
+                const dir = btn.getAttribute('data-move-dir');
+                if (!dir) return;
+
+                const downHandler = (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setMoveDirection(dir, true);
+                    if (btn.setPointerCapture && e.pointerId !== undefined) {
+                        try {
+                            btn.setPointerCapture(e.pointerId);
+                        } catch (_) {}
+                    }
+                };
+
+                const upHandler = (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setMoveDirection(dir, false);
+                };
+
+                btn.addEventListener('pointerdown', downHandler);
+                btn.addEventListener('pointerup', upHandler);
+                btn.addEventListener('pointercancel', upHandler);
+                btn.addEventListener('lostpointercapture', upHandler);
+            });
+
+            window.addEventListener('blur', () => {
+                clearAllMoveInputs();
+                releaseCameraDrag(container);
+                saveGameProgress();
+            });
+
+            window.addEventListener('beforeunload', () => {
+                saveGameProgress();
+            });
+
+            container.addEventListener('pointerdown', (e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                camState.isDragging = true;
+                camState.activePointerId = e.pointerId !== undefined ? e.pointerId : null;
+                camState.lastX = e.clientX;
+                camState.lastY = e.clientY;
+                if (container.setPointerCapture && e.pointerId !== undefined) {
+                    try {
+                        container.setPointerCapture(e.pointerId);
+                    } catch (_) {}
+                }
+            });
+
+            window.addEventListener('pointermove', (e) => {
+                if (!camState.isDragging) return;
+                if (
+                    camState.activePointerId !== null &&
+                    e.pointerId !== undefined &&
+                    e.pointerId !== camState.activePointerId
+                ) {
+                    return;
+                }
+                const dx = e.clientX - camState.lastX;
+                const dy = e.clientY - camState.lastY;
+                camState.lastX = e.clientX;
+                camState.lastY = e.clientY;
+
+                camState.targetYaw -= dx * 0.0065;
+                camState.targetPitch = THREE.MathUtils.clamp(
+                    camState.targetPitch + dy * 0.0055,
+                    -0.15,
+                    1.15
+                );
+            });
+
+            const stopDrag = () => {
+                releaseCameraDrag(container);
+            };
+            window.addEventListener('pointerup', stopDrag);
+            window.addEventListener('pointercancel', stopDrag);
+            container.addEventListener('lostpointercapture', stopDrag);
+
+            container.addEventListener(
+                'wheel',
+                (e) => {
+                    e.preventDefault();
+                    camState.targetDistance = THREE.MathUtils.clamp(
+                        camState.targetDistance + e.deltaY * 0.005,
+                        2.8,
+                        16.0
+                    );
+                },
+                { passive: false }
+            );
+
+            window.addEventListener('keydown', (e) => {
+                const k = e.key.toLowerCase();
+                if (k === 'w' || e.key === 'ArrowUp') setMoveDirection('up', true);
+                if (k === 's' || e.key === 'ArrowDown') setMoveDirection('down', true);
+                if (k === 'a' || e.key === 'ArrowLeft') setMoveDirection('left', true);
+                if (k === 'd' || e.key === 'ArrowRight') setMoveDirection('right', true);
+                if (k === 'r' && !e.repeat) toggleMeditate();
+                if (k === 'f' && !e.repeat) toggleSwordFlight();
+                if (k === 'e' && !e.repeat) triggerTribulationSkill();
+                if (k === 'q' || e.key === 'Tab') {
+                    if (!e.repeat) {
+                        e.preventDefault();
+                        toggleAttackMode();
+                    }
+                }
+                if (k === 'j' || e.code === 'Space') {
+                    if (!e.repeat) {
+                        e.preventDefault();
+                        triggerAttack();
+                    }
+                }
+            });
+
+            window.addEventListener('keyup', (e) => {
+                const k = e.key.toLowerCase();
+                if (k === 'w' || e.key === 'ArrowUp') setMoveDirection('up', false);
+                if (k === 's' || e.key === 'ArrowDown') setMoveDirection('down', false);
+                if (k === 'a' || e.key === 'ArrowLeft') setMoveDirection('left', false);
+                if (k === 'd' || e.key === 'ArrowRight') setMoveDirection('right', false);
+            });
+
+            window.addEventListener('resize', syncRendererSize);
+        }
+
+        window.addEventListener('DOMContentLoaded', initScene);
+    </script>
+</body>
+</html>
